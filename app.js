@@ -1,5 +1,5 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.78';
+const APP_VERSION = '4.79';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
 const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
@@ -2046,6 +2046,76 @@ function eliminaBustaPdf(bustaYm) {
   caricaBusta();
 }
 
+function generaBozzaEmailBusta(bustaYm, presYm, righeDiff, dayDiffs) {
+  const oggetto = `Verifica difformita busta paga ${cap(nomeMese(bustaYm))} (presenze ${cap(nomeMese(presYm))})`;
+  const righeTxt = (righeDiff || []).map(r => `- ${r.lbl}: rilevato ${r.appStr}, in busta ${r.busStr} (${r.diffStr})`);
+  const giorniTxt = (dayDiffs || []).map(x => {
+    const ts = tDay(x.iso).slice().sort((a, b) => P(a.ora) - P(b.ora));
+    const timbStr = ts.length ? ` [timbrature: ${ts.map(t => `${t.tipo} ${t.ora}`).join(', ')}]` : '';
+    return `- ${String(x.d).padStart(2, '0')}/${presYm.slice(5, 7)}/${presYm.slice(0, 4)}: ${x.notes.join(' | ')}${timbStr}`;
+  });
+  const blocchi = [];
+  if (righeTxt.length) blocchi.push('Riepilogo totali:\n' + righeTxt.join('\n'));
+  if (giorniTxt.length) blocchi.push('Dettaglio giornate:\n' + giorniTxt.join('\n'));
+  const corpo = [
+    'Buongiorno,',
+    `dal confronto tra le timbrature effettuate e la busta paga di ${cap(nomeMese(bustaYm))} (presenze di ${cap(nomeMese(presYm))}) risultano le seguenti difformita:`,
+    '',
+    blocchi.join('\n\n'),
+    '',
+    'Chiedo cortesemente la verifica e l\'eventuale sistemazione.',
+    'Resto in attesa,',
+    'Grazie,',
+    'Cordiali saluti'
+  ].join('\n');
+  return { oggetto, corpo };
+}
+
+async function copiaBozzaBusta() {
+  const subj = $('bEmailSubject')?.value || '';
+  const body = $('bEmailBody')?.value || '';
+  const txt = `Oggetto: ${subj}\n\n${body}`;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(txt);
+    } else {
+      const ta = $('bEmailBody');
+      if (ta) { ta.select(); document.execCommand('copy'); }
+    }
+    toast('Bozza email copiata negli appunti ✓');
+  } catch {
+    toast('Seleziona e copia manualmente il testo');
+  }
+}
+
+function apriMailBozzaBusta() {
+  const subj = $('bEmailSubject')?.value || '';
+  const body = $('bEmailBody')?.value || '';
+  window.location.href = `mailto:?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`;
+}
+
+async function esportaBozzaBusta(bustaYm) {
+  const subj = $('bEmailSubject')?.value || '';
+  const body = $('bEmailBody')?.value || '';
+  const txt = `Oggetto: ${subj}\n\n${body}\n`;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: subj, text: txt });
+      return;
+    } catch {}
+  }
+  const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `segnalazione_busta_${bustaYm}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('File .txt scaricato ✓');
+}
+
 function renderBustaDashboard(bustaYm, presYm, m, b) {
   const dash = $('bDashboard');
   if (!dash) return;
@@ -2089,6 +2159,7 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
   ].filter(r => r.always || r.app > 0 || r.bus > 0);
 
   let numDiff = 0;
+  const righeDiff = [];
   const fmtVal = (val, tipo) => tipo === 'min' ? F(val) : tipo === 'gg' ? `${val} gg` : String(val);
   const fmtDiff = (d, tipo) => {
     const sgn = d > 0 ? '+' : '−';
@@ -2098,7 +2169,10 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
 
   const rowsHtml = righe.map(r => {
     const d = r.bus - r.app;
-    if (d !== 0) numDiff++;
+    if (d !== 0) {
+      numDiff++;
+      righeDiff.push({ lbl: r.l, appStr: fmtVal(r.app, r.tipo), busStr: fmtVal(r.bus, r.tipo), diffStr: fmtDiff(d, r.tipo) });
+    }
     const badge = d === 0
       ? '<span style="color:var(--green);font-weight:700">✓</span>'
       : `<span style="color:var(--danger);font-weight:700">${fmtDiff(d, r.tipo)}</span>`;
@@ -2234,6 +2308,27 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
       <div class="h" style="color:#b26a00">Voci extra rilevate nel cedolino (da verificare)</div>
       ${pdf.vociExtra.map(e => `<div class="row"><span><code>${e.cod}</code> ${escHtml(e.desc)}</span><b>${e.qty ?? ''} ${e.comp != null ? `(${e.comp}€)` : ''}</b></div>`).join('')}
     </div>` : ''}
+
+    ${(!isPrePz && (righeDiff.length > 0 || dayDiffs.length > 0)) ? (() => {
+      const bozza = generaBozzaEmailBusta(bustaYm, presYm, righeDiff, dayDiffs);
+      return `<div class="card" style="border-left:4px solid var(--amber)">
+        <div class="h">✉️ Segnalazione difformità all'Ufficio Paghe</div>
+        <small class="note" style="margin:0 0 8px">Bozza generata in automatico dalle differenze rilevate. Puoi modificarla, copiarla o esportarla.</small>
+        <div class="f" style="margin-bottom:8px">
+          <label>Oggetto</label>
+          <input type="text" id="bEmailSubject" value="${escHtml(bozza.oggetto)}">
+        </div>
+        <div class="f" style="margin-bottom:8px">
+          <label>Testo email</label>
+          <textarea id="bEmailBody" rows="9" style="font-size:.82rem;line-height:1.4">${escHtml(bozza.corpo)}</textarea>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn main" style="flex:1;min-width:110px" onclick="copiaBozzaBusta()">📋 Copia</button>
+          <button type="button" class="btn" style="flex:1;min-width:110px" onclick="apriMailBozzaBusta()">✉️ Apri in Mail</button>
+          <button type="button" class="btn sec" style="flex:1;min-width:120px" onclick="esportaBozzaBusta('${bustaYm}')">📤 Esporta .txt</button>
+        </div>
+      </div>`;
+    })() : ''}
   `;
 }
 
