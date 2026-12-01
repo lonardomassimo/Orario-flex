@@ -1,5 +1,5 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.80';
+const APP_VERSION = '4.81';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
 const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
@@ -429,7 +429,7 @@ function alertGiorno(iso) {
     }
   });
   if (r.straordinarioNettoMin > 0 && !getDest(iso) && !pienoBanca(iso) && !(S.strInaz && S.strInaz[iso])) out.push({ t: 'Straordinario: destinazione non scelta', f: 'd' });
-  const mi = mancataInfo(iso); if (mi && mi.oltre) out.push({ t: `Mancata timbratura oltre il limite mensile (n° ${mi.n}: +${mi.n - 1})` });
+  const mi = mancataInfo(iso); if (mi && mi.oltre) out.push({ t: `Mancata timbratura oltre il limite mensile (n° ${mi.n}: +${mi.n - 1})`, info: true });
 
   // 1. Check Attività svolte: basato esclusivamente sulle ore effettivamente lavorate (0 se assente tutto il giorno)
   const attInfo = infoOreAttivitaGiorno(iso);
@@ -551,7 +551,7 @@ function aggiornaSchermataOggi() {
   $('hero').innerHTML = h; destCard(iso, c);
   const bn = []; const rp = S.rep.find(r => repReminderDay(r.da) === iso); if (rp) bn.push(`${repCatLabel(repCat(rp))} dal ${rp.da.split('-').reverse().join('/')}: ricordati prima di staccare`);
   const chiusa = giornataChiusa(iso, tG), al = chiusa ? alertGiorno(iso) : [];
-  const okBanner = (chiusa && (tG.length || gG.length) && !al.length) ? `<div class="alert" style="background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--green)"><b>✓ Giornata chiusa e completa</b> — Timbrature, attività svolte e cose da fare sono in regola.</div>` : '';
+  const okBanner = (chiusa && (tG.length || gG.length) && !al.some(a => !a.info)) ? `<div class="alert" style="background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--green)"><b>✓ Giornata chiusa e completa</b> — Timbrature, attività svolte e cose da fare sono in regola.</div>` : '';
   $('alertContainer').innerHTML = (bn.length ? `<div class="alert">${bn.join('<br>')}</div>` : '') + (al.length ? `<div class="alert"><b>Da sistemare (Giornata chiusa)</b><div class="chips" style="margin-top:6px">${al.map(a => `<button class="chip" onclick="fix('${iso}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div></div>` : okBanner);
   renderReg(tG, gG, iso); renderAgendaGiorno(iso); renderAttivita(iso); renderTodo(iso);
   const recapRows = [['Entrata normalizzata', c.entrataNorm]];
@@ -1735,7 +1735,7 @@ function renderGiornoStorico(d) {
       )
     + `<button class="ib" onclick="currentDate=D('${d}');pagina('oggi')" aria-label="Apri giornata">${IC.pen}</button></span></div>`
     + dmHTML
-    + `${al.length ? `<div class="chips">${al.map(a => `<button class="chip" onclick="fix('${d}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div>` : ''}`
+    + `${al.length ? `<div class="chips">${al.map(a => a.info ? `<span class="chip" style="border-color:var(--amber);color:#b26a00;background:#fff9ee;cursor:default">${a.t}</span>` : `<button class="chip" onclick="fix('${d}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div>` : ''}`
     + `${(S.strInaz && S.strInaz[d]) ? (() => { const rpDay = ripartoAnno(d.slice(0, 4))[d] || S.strInaz[d]; return `<div class="alert" style="margin-top:8px;margin-bottom:0;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ Ripartizione: <b>${F(rpDay.ban)}</b> monte ore${rpDay.pag ? ` + <b>${F(rpDay.pag)}</b> pagam. (+30%)` : ''}</div>`; })() : (nd && !S.ver[d.slice(0, 7)] ? (pienoBanca(d, r.straordinarioNettoMin) ? `<div class="alert" style="margin-top:8px;margin-bottom:0">⚠ ${msgBloccoBancaOre(d, r.straordinarioNettoMin)}</div>` : `<div class="${g ? '' : 'warn'}" style="margin-top:8px">${g ? '' : '⚠ Scegli: '}${segHTML(d, g, false)}</div>`) : '')}`;
   return el;
 }
@@ -1750,7 +1750,7 @@ function isGiornataApertaStorico(d) {
   const chiusa = giornataChiusa(d, tG);
   if (!chiusa) return true;
   if (!has) return true;
-  return alertGiorno(d).length > 0;
+  return alertGiorno(d).some(a => !a.info);
 }
 
 function setFiltroStorico(f) {
