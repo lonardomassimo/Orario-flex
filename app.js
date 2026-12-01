@@ -1,7 +1,7 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.82';
+const APP_VERSION = '4.83';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
-const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
+const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, ritOk: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
 const TIPI_DURATA = ['FERIE', 'EX-FESTIVITÀ', 'ORE RECUPERO', 'MALATTIA', 'SMART WORKING', 'ORE 4 NOVEMBRE', 'CONGEDO PARENTALE', 'DONAZIONE SANGUE', 'PERMESSO NON RETRIBUITO'];
 const LIMITI = { 'EX-FESTIVITÀ': 30 * 60, 'VISITA MEDICA': 30 * 60 }, FERIE_ANNO = 168 * 60, SW_SETT = 480;
@@ -415,12 +415,20 @@ function alertGiorno(iso) {
 
   // Controllo scoperti orari calcolati dalle timbrature (ritardo ingresso, ritardo pausa, uscita anticipata / ore mancanti)
   if (Array.isArray(r.scopertiOrari) && r.scopertiOrari.length > 0) {
+    const ritConfermato = !!(S.ritOk && S.ritOk[iso]) || !!S.ver[iso.slice(0, 7)];
     r.scopertiOrari.forEach(sc => {
-      out.push({
-        t: `${sc.label} — inserisci giustificativo`,
-        f: `g:${sc.inizio}-${sc.fine}`
-      });
+      if (ritConfermato) {
+        out.push({ t: `${sc.label} (senza giustificativo)`, info: true });
+      } else {
+        out.push({
+          t: `${sc.label} — inserisci giustificativo`,
+          f: `g:${sc.inizio}-${sc.fine}`
+        });
+      }
     });
+    if (!ritConfermato) {
+      out.push({ t: '✓ Chiudi senza giustificativo', f: 'ritOk', okBtn: true });
+    }
   }
 
   r.attenzioni.forEach(a => {
@@ -551,8 +559,11 @@ function aggiornaSchermataOggi() {
   $('hero').innerHTML = h; destCard(iso, c);
   const bn = []; const rp = S.rep.find(r => repReminderDay(r.da) === iso); if (rp) bn.push(`${repCatLabel(repCat(rp))} dal ${rp.da.split('-').reverse().join('/')}: ricordati prima di staccare`);
   const chiusa = giornataChiusa(iso, tG), al = chiusa ? alertGiorno(iso) : [];
-  const okBanner = (chiusa && (tG.length || gG.length) && !al.some(a => !a.info)) ? `<div class="alert" style="background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--green)"><b>✓ Giornata chiusa e completa</b> — Timbrature, attività svolte e cose da fare sono in regola.</div>` : '';
-  $('alertContainer').innerHTML = (bn.length ? `<div class="alert">${bn.join('<br>')}</div>` : '') + (al.length ? `<div class="alert"><b>Da sistemare (Giornata chiusa)</b><div class="chips" style="margin-top:6px">${al.map(a => `<button class="chip" onclick="fix('${iso}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div></div>` : okBanner);
+  const alBlocc = al.filter(a => !a.info), alInfo = al.filter(a => a.info);
+  const okBanner = (chiusa && (tG.length || gG.length) && !alBlocc.length) ? `<div class="alert" style="background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--green)"><b>✓ Giornata chiusa e completa</b> — Timbrature, attività svolte e cose da fare sono in regola.</div>` : '';
+  const bloccHTML = alBlocc.length ? `<div class="alert"><b>Da sistemare (Giornata chiusa)</b><div class="chips" style="margin-top:6px">${alBlocc.map(a => a.okBtn ? `<button class="chip" style="border-color:var(--green);color:var(--green);background:#eef9f3" onclick="fix('${iso}','${a.f}')">${a.t}</button>` : `<button class="chip" onclick="fix('${iso}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div></div>` : okBanner;
+  const infoHTML = alInfo.length ? `<div class="alert" style="background:#fff9ee;border-color:var(--amber);color:#8a5300"><b>Note giornata</b><div class="chips" style="margin-top:6px">${alInfo.map(a => `<span class="chip" style="border-color:var(--amber);color:#b26a00;background:#fff;cursor:default">${a.t}</span>`).join('')}</div></div>` : '';
+  $('alertContainer').innerHTML = (bn.length ? `<div class="alert">${bn.join('<br>')}</div>` : '') + bloccHTML + infoHTML;
   renderReg(tG, gG, iso); renderAgendaGiorno(iso); renderAttivita(iso); renderTodo(iso);
   const recapRows = [['Entrata normalizzata', c.entrataNorm]];
   if (c.ultimaUscita !== '--:--') {
@@ -1617,6 +1628,11 @@ function sceltaInserisciGiust() {
 }
 function fix(iso, f) {
   currentDate = D(iso);
+  if (f === 'ritOk') {
+    mut(() => { S.ritOk = S.ritOk || {}; S.ritOk[iso] = true; });
+    toast('Giornata confermata senza giustificativo ✓');
+    return;
+  }
   if (f === 'd' || f === 'att') {
     pagina('oggi');
     setTimeout(() => {
@@ -1735,7 +1751,7 @@ function renderGiornoStorico(d) {
       )
     + `<button class="ib" onclick="currentDate=D('${d}');pagina('oggi')" aria-label="Apri giornata">${IC.pen}</button></span></div>`
     + dmHTML
-    + `${al.length ? `<div class="chips">${al.map(a => a.info ? `<span class="chip" style="border-color:var(--amber);color:#b26a00;background:#fff9ee;cursor:default">${a.t}</span>` : `<button class="chip" onclick="fix('${d}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div>` : ''}`
+    + `${al.length ? `<div class="chips">${al.map(a => a.info ? `<span class="chip" style="border-color:var(--amber);color:#b26a00;background:#fff9ee;cursor:default">${a.t}</span>` : (a.okBtn ? `<button class="chip" style="border-color:var(--green);color:var(--green);background:#eef9f3" onclick="fix('${d}','${a.f}')">${a.t}</button>` : `<button class="chip" onclick="fix('${d}','${a.f || 'd'}')">${a.t}</button>`)).join('')}</div>` : ''}`
     + `${(S.strInaz && S.strInaz[d]) ? (() => { const rpDay = ripartoAnno(d.slice(0, 4))[d] || S.strInaz[d]; return `<div class="alert" style="margin-top:8px;margin-bottom:0;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ Ripartizione: <b>${F(rpDay.ban)}</b> monte ore${rpDay.pag ? ` + <b>${F(rpDay.pag)}</b> pagam. (+30%)` : ''}</div>`; })() : (nd && !S.ver[d.slice(0, 7)] ? (pienoBanca(d, r.straordinarioNettoMin) ? `<div class="alert" style="margin-top:8px;margin-bottom:0">⚠ ${msgBloccoBancaOre(d, r.straordinarioNettoMin)}</div>` : `<div class="${g ? '' : 'warn'}" style="margin-top:8px">${g ? '' : '⚠ Scegli: '}${segHTML(d, g, false)}</div>`) : '')}`;
   return el;
 }
