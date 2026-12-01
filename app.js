@@ -1,5 +1,5 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.76';
+const APP_VERSION = '4.77';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
 const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
@@ -1871,7 +1871,7 @@ function datiMese(ym) {
     if (r.oreLavorateMin > 0 || r.smartWorkingMin > 0) m.ggLav++;
     if (r.scopertiOrari && r.scopertiOrari.length) {
       r.scopertiOrari.forEach(sc => {
-        if (sc.tipoScoperto === 'ritardo_ingresso' || sc.tipoScoperto === 'ritardo_pausa') m.ritardiMin += (sc.minuti || 0);
+        if (sc.tipoScoperto === 'ritardo_ingresso' || sc.tipoScoperto === 'ritardo_pausa') m.ritardiMin += (sc.durataMin ?? sc.minuti ?? 0);
       });
     }
     if (ticketGiorno(d)) m.tk++;
@@ -2056,6 +2056,17 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
 
   const v = pdf.voci || {};
   const y = presYm.slice(0, 4);
+  const pzY = pzAttivo(y);
+  const isPrePz = !!(pzY && pzY.data && presYm <= pzY.data.slice(0, 7));
+
+  // Fallback automatico per PDF già importati prima della v4.77
+  let busOreLavMin = pdf.oreLavMin || 0;
+  let busGgLav = pdf.ggLav || 0;
+  if (pdf.hasCalendario && pdf.calendario && (busOreLavMin === 0 || busGgLav === 0)) {
+    const calVals = Object.values(pdf.calendario);
+    if (busOreLavMin === 0) busOreLavMin = calVals.reduce((s, d) => s + (d.ordMin || 0), 0);
+    if (busGgLav === 0) busGgLav = calVals.filter(d => (d.ordMin || 0) > 0).length;
+  }
 
   // 1. Righe confronto totali del mese presenze (M-1)
   const righe = [
@@ -2065,8 +2076,8 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
     { l: `Ticket${v.tkVal ? ` (${v.tkVal}€)` : ''}`, app: m.tk, bus: v.tk || 0, tipo: 'num', always: true },
     { l: 'Smart Working (625)', app: m.sw, bus: v.swMin || 0, tipo: 'min', always: true },
     { l: 'Ferie godute (9FFI)', app: m.gt['FERIE'] || 0, bus: v.ferieMin || 0, tipo: 'min', always: true },
-    { l: 'Ore lavorate ordinarie (sede + SW)', app: m.ord + m.sw, bus: pdf.oreLavMin || 0, tipo: 'min', always: true },
-    { l: 'Giorni lavorati (GG. Lav.)', app: m.ggLav, bus: pdf.ggLav || 0, tipo: 'num', always: false },
+    { l: 'Ore lavorate ordinarie (sede + SW)', app: m.ord + m.sw, bus: busOreLavMin, tipo: 'min', always: true },
+    { l: 'Giorni lavorati (GG. Lav.)', app: m.ggLav, bus: busGgLav, tipo: 'num', always: false },
     { l: 'Visite mediche (31SI / PRE)', app: m.gt['VISITA MEDICA'] || 0, bus: v.visiteMin || 0, tipo: 'min', always: false },
     { l: `Donazione sangue (DON)${v.donPeriodi?.length ? ` · ${v.donPeriodi.join(', ')}` : ''}`, app: m.gt['DONAZIONE SANGUE'] ? Math.round((m.gt['DONAZIONE SANGUE'] || 0) / 480) || 1 : 0, bus: v.donGg || 0, tipo: 'gg', always: false },
     { l: `Malattia (MAL)${v.malPeriodi?.length ? ` · ${v.malPeriodi.join(', ')}` : ''}`, app: m.gt['MALATTIA'] || 0, bus: v.malMin || 0, tipo: 'min', always: false },
@@ -2110,7 +2121,7 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
 
   // 3. Diff giorno-per-giorno dal calendario presenze della busta (LUL = Libro Unico del Lavoro)
   const dayDiffs = [];
-  if (pdf.hasCalendario && pdf.calendario) {
+  if (!isPrePz && pdf.hasCalendario && pdf.calendario) {
     const rpAnno = ripartoAnno(y);
     const lastD = ultimoMese(+y, +presYm.slice(5, 7));
     for (let d = 1; d <= lastD; d++) {
@@ -2131,7 +2142,7 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
       (cBus.ass || []).forEach(a => {
         const mapped = BUSTA_ASS_MAP[a.causale];
         if (!mapped) {
-          notes.push(`Causale Busta ${a.causale} ${F(a.min)}`);
+          if (a.min > 0) notes.push(`Causale Busta ${a.causale} ${F(a.min)}`);
         } else {
           const appAss = isRecupero(mapped)
             ? ((rApp.giustPerTipo?.['ORE RECUPERO'] || 0) + (rApp.giustPerTipo?.['ORE RECUPERO STRAORDINARI'] || 0))
@@ -2172,13 +2183,16 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
     alertList.push(`Nota INAZ: il piede cedolino "Str.c.rec." mostra ${ct.strRec.residue ?? 0}h, ma dalle voci O30−213 risultano ${F(busteO30Anno - buste213Anno)} (verifica sul portale presenze).`);
   }
 
-  const semIcon = numDiff === 0 && dayDiffs.length === 0 ? '🟢' : '🔴';
-  const semText = numDiff === 0 && dayDiffs.length === 0
-    ? 'Tutto coincide tra App e Busta Paga'
-    : `${numDiff} voci totali e ${dayDiffs.length} giorni con differenze`;
+  const semIcon = isPrePz ? 'ℹ️' : (numDiff === 0 && dayDiffs.length === 0 ? '🟢' : '🔴');
+  const semText = isPrePz
+    ? `Mese precedente al Punto Zero (${pzY.data.split('-').reverse().join('/')})`
+    : (numDiff === 0 && dayDiffs.length === 0
+      ? 'Tutto coincide tra App e Busta Paga'
+      : `${numDiff} voci totali e ${dayDiffs.length} giorni con differenze`);
+  const semColor = isPrePz ? 'blue' : (numDiff === 0 && dayDiffs.length === 0 ? 'green' : 'danger');
 
   dash.innerHTML = `
-    <div class="card" style="border-left:4px solid var(--${numDiff === 0 && dayDiffs.length === 0 ? 'green' : 'danger'})">
+    <div class="card" style="border-left:4px solid var(--${semColor})">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div>
           <div style="font-weight:700;font-size:1rem">${semIcon} ${semText}</div>
