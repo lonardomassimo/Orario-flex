@@ -14,6 +14,7 @@ const DEFAULT_PARAMETRI = {
   scattoMinimoStraordinario: 30,
   scattoSuccessivoStraordinario: 15,
   tettoBancaOre: 40 * 60,            // 2400 min
+  maggiorazioneStraordinarioDiurnoPct: 30, // unica fascia di maggiorazione +30% rispetto all'ordinario
   santoPatrono: '06-24',             // S. Giovanni (Busto Arsizio), personalizzabile ('' = nessuno)
   festiviExtra: ''                   // altri festivi ricorrenti 'MM-DD' separati da virgola
 };
@@ -569,11 +570,7 @@ function calcolaGiornata(dataStr, timbratureGiorno, giustificativiGiorno, nowMin
   // o coperto solo da permesso non retribuito, l'orario ordinario massimo retribuito per la giornata viene decurtato.
   // Se invece il PNR copre il rientro pausa oltre le 14:15 (es. 11/05), non decurta ulteriormente il target ordinario.
   const ritardoIngressoScopertoMin = infoRitIngresso.scopertoMin;
-  const pnrSuRitardoPausaMin = (ritardoPausaMin > 0 && permessoNonRetrNettoMin > 0)
-    ? Math.min(permessoNonRetrNettoMin, ritardoPausaMin)
-    : 0;
-  const pnrRiduzioneTargetMin = Math.max(0, permessoNonRetrNettoMin - pnrSuRitardoPausaMin);
-  const targetOrdinarioGiorno = Math.max(0, oreDovute - ritardoIngressoScopertoMin - pnrRiduzioneTargetMin);
+  const targetOrdinarioGiorno = Math.max(0, oreDovute - ritardoIngressoScopertoMin);
 
   // Riduzione delle FERIE mattutine parziali se il lavoro prolungato copre le ore con eccedenza >= 30 min (es. 23/04, 14/09)
   let ferieEffettiveMin = giustPerTipo['FERIE'] || 0;
