@@ -1,5 +1,5 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.72';
+const APP_VERSION = '4.73';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
 const VUOTO = () => ({ t: [], g: [], d: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
@@ -1799,7 +1799,7 @@ function setNav(y, m) { rie.y = +y; rie.m = +m; refresh(); }
 function navHTML() { const ys = []; for (let y = primoAnno(); y <= new Date().getFullYear() + 1; y++) ys.push(y);
   return `<div class="nav2"><button class="ib" onclick="navMese(-1)" aria-label="Mese precedente">‹</button><select onchange="setNav(rie.y,this.value)">${MESI.map((m, i) => `<option value="${i + 1}" ${i + 1 === rie.m ? 'selected' : ''}>${cap(m)}</option>`).join('')}</select><select onchange="setNav(this.value,rie.m)">${ys.map(y => `<option ${y === rie.y ? 'selected' : ''}>${y}</option>`).join('')}</select><button class="ib" onclick="navMese(1)" aria-label="Mese successivo">›</button></div>`; }
 function datiMese(ym) {
-  const y = ym.slice(0, 4), rp = ripartoAnno(y), p = pzAttivo(y), m = { lav: 0, ord: 0, giu: 0, ban: 0, pag: 0, nd: 0, tk: 0, gt: {}, festInf: 0, festRip: [], att: {} };
+  const y = ym.slice(0, 4), rp = ripartoAnno(y), p = pzAttivo(y), m = { lav: 0, ord: 0, giu: 0, ban: 0, pag: 0, nd: 0, tk: 0, gt: {}, festInf: 0, festRip: [], festDom: [], att: {}, ritardiMin: 0, ggLav: 0 };
   giorniConDati().filter(d => d.startsWith(ym) && (!p || d > p.data)).forEach(d => {
     const r = calcDay(d), x = rp[d] || { ban: 0, pag: 0, nd: 0 };
     m.lav += r.oreLavorateMin;
@@ -1808,6 +1808,12 @@ function datiMese(ym) {
     m.ban += x.ban;
     m.pag += x.pag;
     m.nd += x.nd;
+    if (r.oreLavorateMin > 0 || r.smartWorkingMin > 0) m.ggLav++;
+    if (r.scopertiOrari && r.scopertiOrari.length) {
+      r.scopertiOrari.forEach(sc => {
+        if (sc.tipoScoperto === 'ritardo_ingresso' || sc.tipoScoperto === 'ritardo_pausa') m.ritardiMin += (sc.minuti || 0);
+      });
+    }
     if (ticketGiorno(d)) m.tk++;
     if (r.giustPerTipo) {
       Object.entries(r.giustPerTipo).forEach(([tp, minVal]) => {
@@ -1821,7 +1827,10 @@ function datiMese(ym) {
   m.repGg1 = rg.gg1; m.repGg2 = rg.gg2; m.repMin = repMin(ym);
   for (let d = 1; d <= ultimoMese(+y, +ym.slice(5)); d++) {
     const i = `${ym}-${String(d).padStart(2, '0')}`, t = tipoGiorno(i);
-    if (t.fest && t.rip) m.festRip.push(i);
+    if (t.fest && t.rip) {
+      m.festRip.push(i);
+      if (new Date(i + 'T12:00:00').getDay() === 0) m.festDom.push(i);
+    }
     if (t.fest && !t.rip) m.festInf += (isVen(i) ? 360 : 480);
     (S.att[i] || []).forEach(a => m.att[a.cat] = (m.att[a.cat] || 0) + 1);
   }
@@ -1864,7 +1873,7 @@ function apriReport(ym) {
 const reportTrigger = () => { const n = new Date(); return Math.min(30, ultimoMese(n.getFullYear(), n.getMonth() + 1)); };
 function reportDovuto() { const n = new Date(); if (n.getDate() < reportTrigger()) return null; const p = new Date(n.getFullYear(), n.getMonth() - 1, 1), ym = ymStr(p.getFullYear(), p.getMonth() + 1); return S.ver[ym] ? null : ym; }
 
-// ---------- Busta paga (confronto) ----------
+// ---------- Busta paga (confronto automatico PDF INAZ + manuale) ----------
 const BF = [
   ['bStr', 'Straordinario pagato', 'pag'],
   ['bBan', 'Straordinario in monte ore', 'ban'],
@@ -1874,13 +1883,272 @@ const BF = [
   ['bRep', 'Ore reperibilità (1° + 2° sq.)', 'rep']
 ];
 const isNumBustaKey = k => k === 'tk' || k === 'repGg1' || k === 'repGg2';
+const BUSTA_ASS_MAP = {
+  FER: 'FERIE',
+  BHG: 'ORE RECUPERO',
+  PRE: 'VISITA MEDICA',
+  DON: 'DONAZIONE SANGUE',
+  MAL: 'MALATTIA',
+  AFL: 'CONGEDO PARENTALE'
+};
+
+function vaiAlGiornoDaBusta(iso) {
+  currentDate = new Date(iso + 'T12:00:00');
+  pagina('oggi');
+}
+
+async function caricaBustaPdf(ev) {
+  const files = Array.from(ev?.target?.files || []);
+  if (ev?.target) ev.target.value = '';
+  if (!files.length) return;
+  if (!window.PayslipParser) { toast('Modulo lettura PDF non disponibile'); return; }
+
+  const st = $('bPdfStatus');
+  if (st) st.innerHTML = `<div class="alert" style="margin:0">⏳ Lettura di ${files.length} PDF in corso...</div>`;
+
+  const importati = [];
+  const errori = [];
+  for (const f of files) {
+    try {
+      const parsed = await window.PayslipParser.parseInazPdfFile(f);
+      importati.push(parsed);
+    } catch (err) {
+      errori.push(`${f.name}: ${err?.message || err}`);
+    }
+  }
+
+  if (importati.length) {
+    mut(() => {
+      importati.forEach(p => {
+        const prev = S.busta[p.presenzeYm] || {};
+        S.busta[p.presenzeYm] = {
+          ...prev,
+          pag: p.voci.pagMin ? F(p.voci.pagMin) : '0:00',
+          ban: p.voci.banMin ? F(p.voci.banMin) : '0:00',
+          tk: String(p.voci.tk || 0),
+          repGg1: String(p.voci.repGg1 || 0),
+          repGg2: prev.repGg2 || '0',
+          rep: prev.rep || '0:00',
+          pdf: p
+        };
+      });
+    });
+    importati.sort((a, b) => a.presenzeYm.localeCompare(b.presenzeYm));
+    const ultimo = importati[importati.length - 1].presenzeYm;
+    rie.y = +ultimo.slice(0, 4);
+    rie.m = +ultimo.slice(5, 7);
+    caricaBusta();
+    toast(importati.length === 1
+      ? `Busta importata su ${nomeMese(ultimo)}`
+      : `Importate ${importati.length} buste (${nomeMese(importati[0].presenzeYm)} → ${nomeMese(ultimo)})`);
+  }
+
+  if (errori.length && st) {
+    st.innerHTML = `<div class="warn" style="margin:0">⚠ Alcuni PDF non sono stati letti:<br>${errori.map(e => escHtml(e)).join('<br>')}</div>`;
+  } else if (st && !importati.length) {
+    st.innerHTML = '';
+  }
+}
+
+function eliminaBustaPdf(ym) {
+  if (!confirm(`Rimuovere i dati PDF importati per ${nomeMese(ym)}?`)) return;
+  mut(() => {
+    if (S.busta[ym]) {
+      delete S.busta[ym].pdf;
+    }
+  });
+  caricaBusta();
+}
+
+function renderBustaDashboard(ym, m, b) {
+  const dash = $('bDashboard');
+  if (!dash) return;
+  const pdf = b?.pdf;
+  if (!pdf) {
+    dash.innerHTML = `<div class="card"><div class="empty">Nessun PDF caricato per <b>${cap(nomeMese(ym))}</b>. Premi <b>📄 Carica PDF Busta</b> qui sopra per analizzare automaticamente questo mese (o seleziona più mesi insieme).</div></div>`;
+    return;
+  }
+
+  const v = pdf.voci || {};
+  const y = ym.slice(0, 4);
+
+  // 1. Righe confronto totali del mese
+  const righe = [
+    { l: 'Straordinario in monte ore (O30)', app: m.ban, bus: v.banMin || 0, tipo: 'min', always: true },
+    { l: 'Straordinario pagato (681/S30I)', app: m.pag, bus: v.pagMin || 0, tipo: 'min', always: true },
+    { l: 'Ore recupero godute (213)', app: m.gt['ORE RECUPERO'] || 0, bus: v.recGodMin || 0, tipo: 'min', always: true },
+    { l: `Ticket${v.tkVal ? ` (${v.tkVal}€)` : ''}`, app: m.tk, bus: v.tk || 0, tipo: 'num', always: true },
+    { l: 'Smart Working (625)', app: m.sw, bus: v.swMin || 0, tipo: 'min', always: true },
+    { l: 'Ferie godute (9FFI)', app: m.gt['FERIE'] || 0, bus: v.ferieMin || 0, tipo: 'min', always: true },
+    { l: 'Ore lavorate in sede / ordinarie', app: m.lav, bus: pdf.oreLavMin || 0, tipo: 'min', always: true },
+    { l: 'Giorni lavorati (GG. Lav.)', app: m.ggLav, bus: pdf.ggLav || 0, tipo: 'num', always: false },
+    { l: 'Visite mediche (31SI / PRE)', app: m.gt['VISITA MEDICA'] || 0, bus: v.visiteMin || 0, tipo: 'min', always: false },
+    { l: `Donazione sangue (DON)${v.donPeriodi?.length ? ` · ${v.donPeriodi.join(', ')}` : ''}`, app: m.gt['DONAZIONE SANGUE'] ? Math.round((m.gt['DONAZIONE SANGUE'] || 0) / 480) || 1 : 0, bus: v.donGg || 0, tipo: 'gg', always: false },
+    { l: `Malattia (MAL)${v.malPeriodi?.length ? ` · ${v.malPeriodi.join(', ')}` : ''}`, app: m.gt['MALATTIA'] || 0, bus: v.malMin || 0, tipo: 'min', always: false },
+    { l: `Congedo parentale (AFL)${v.congPeriodi?.length ? ` · ${v.congPeriodi.join(', ')}` : ''}`, app: m.gt['CONGEDO PARENTALE'] || 0, bus: v.congMin || 0, tipo: 'min', always: false },
+    { l: 'Mancate timbrature addebitate (210)', app: Math.max(0, m.mancate.length - 1), bus: v.mancateAddeb || 0, tipo: 'num', always: false },
+    { l: 'Ritardi addebitati (007I)', app: m.ritardiMin || 0, bus: v.ritardiMin || 0, tipo: 'min', always: false },
+    { l: 'Reperibilità 1° squadra (080)', app: m.repGg1, bus: v.repGg1 || 0, tipo: 'gg', always: false }
+  ].filter(r => r.always || r.app > 0 || r.bus > 0);
+
+  let numDiff = 0;
+  const fmtVal = (val, tipo) => tipo === 'min' ? F(val) : tipo === 'gg' ? `${val} gg` : String(val);
+  const fmtDiff = (d, tipo) => {
+    const sgn = d > 0 ? '+' : '−';
+    const abs = Math.abs(d);
+    return tipo === 'min' ? `${sgn}${F(abs)}` : tipo === 'gg' ? `${sgn}${abs} gg` : `${sgn}${abs}`;
+  };
+
+  const rowsHtml = righe.map(r => {
+    const d = r.bus - r.app;
+    if (d !== 0) numDiff++;
+    const badge = d === 0
+      ? '<span style="color:var(--green);font-weight:700">✓</span>'
+      : `<span style="color:var(--danger);font-weight:700">${fmtDiff(d, r.tipo)}</span>`;
+    return `<div class="row" style="align-items:center">
+      <span style="flex:1">${r.l}</span>
+      <span style="font-size:.8rem;color:var(--muted);min-width:115px;text-align:right">App ${fmtVal(r.app, r.tipo)} · Busta ${fmtVal(r.bus, r.tipo)}</span>
+      <b style="min-width:58px;text-align:right">${badge}</b>
+    </div>`;
+  }).join('');
+
+  // 2. Festività non goduta (4Z5I) sul mese della busta
+  let festHtml = '';
+  const bustaM = pdf.bustaYm ? datiMese(pdf.bustaYm) : null;
+  if ((v.festNonGodGg || 0) > 0 || (bustaM && bustaM.festDom.length > 0)) {
+    const domStr = bustaM && bustaM.festDom.length ? bustaM.festDom.map(d => d.slice(8) + '/' + d.slice(5, 7)).join(', ') : 'nessuna';
+    festHtml = `<div class="row">
+      <span>Festività non goduta 4Z5I (comp. ${cap(nomeMese(pdf.bustaYm))}, no 4 Nov)</span>
+      <b>Busta ${v.festNonGodGg || 0} gg · Dom. fest.: ${domStr}</b>
+    </div>`;
+  }
+
+  // 3. Diff giorno-per-giorno dal calendario LUL
+  const dayDiffs = [];
+  if (pdf.hasCalendario && pdf.calendario) {
+    const lastD = ultimoMese(+y, +ym.slice(5, 7));
+    for (let d = 1; d <= lastD; d++) {
+      const iso = `${ym}-${String(d).padStart(2, '0')}`;
+      const rApp = calcDay(iso);
+      const cBus = pdf.calendario[d] || { ordMin: 0, strMin: 0, ass: [] };
+      const notes = [];
+
+      // Nota: in INAZ ORDINARIE = lavoro in sede + SW (se presente in sede/SW), mentre App oreOrdinarieMin è in sede e smartWorkingMin è SW
+      const appOrdPlusSw = rApp.oreOrdinarieMin + (rApp.smartWorkingMin || 0);
+      if (Math.abs(appOrdPlusSw - cBus.ordMin) > 0 && Math.abs(rApp.oreOrdinarieMin - cBus.ordMin) > 0) {
+        notes.push(`Ord App ${F(rApp.oreOrdinarieMin)}${rApp.smartWorkingMin ? `+SW ${F(rApp.smartWorkingMin)}` : ''} vs LUL ${F(cBus.ordMin)}`);
+      }
+      if (rApp.straordinarioNettoMin !== cBus.strMin) {
+        notes.push(`Str App ${F(rApp.straordinarioNettoMin)} vs LUL ${F(cBus.strMin)}`);
+      }
+      (cBus.ass || []).forEach(a => {
+        const mapped = BUSTA_ASS_MAP[a.causale];
+        if (!mapped) {
+          notes.push(`Causale LUL ${a.causale} ${F(a.min)}`);
+        } else {
+          const appAss = isRecupero(mapped)
+            ? ((rApp.giustPerTipo?.['ORE RECUPERO'] || 0) + (rApp.giustPerTipo?.['ORE RECUPERO STRAORDINARI'] || 0))
+            : (rApp.giustPerTipo?.[mapped] || 0);
+          const diffAss = Math.abs(appAss - a.min);
+          if (diffAss > 0 && !(mapped === 'DONAZIONE SANGUE' && appAss > 0)) {
+            notes.push(`${a.causale} App ${F(appAss)} vs LUL ${F(a.min)}`);
+          }
+        }
+      });
+
+      if (notes.length) dayDiffs.push({ iso, d, notes });
+    }
+  }
+
+  // 4. Saldi annui (Ferie, Ex-festività, Banca ore reale)
+  const ct = pdf.contatori || {};
+  let busteO30Anno = 0, buste213Anno = 0, mesiBusteAnno = 0;
+  Object.entries(S.busta || {}).forEach(([k, val]) => {
+    if (k.startsWith(y + '-') && val?.pdf?.voci) {
+      busteO30Anno += (val.pdf.voci.banMin || 0);
+      buste213Anno += (val.pdf.voci.recGodMin || 0);
+      mesiBusteAnno++;
+    }
+  });
+  const accApp = accantonatoAnno(y);
+  const recApp = usatoAnno('ORE RECUPERO', y);
+  const pz = pzAttivo(y);
+  const ferieAppTot = Math.round((FERIE_ANNO + carryFerie(y) - usatoAnno('FERIE', y)) / 60 * 100) / 100;
+
+  let alertList = [];
+  if (v.mancateAddeb > 0) alertList.push(`Trattenuta per ${v.mancateAddeb} mancate timbrature (voce 210).`);
+  if (v.ritardiMin > 0) alertList.push(`Trattenuta ritardo di ${F(v.ritardiMin)} (voce 007I).`);
+  if (ct.exFest && (ct.exFest.residue || 0) > 0 && +ym.slice(5, 7) >= 10) {
+    alertList.push(`Ex-festività residue in busta: ${ct.exFest.residue.toFixed(2).replace('.', ',')} h (scadono a fine anno se non usate/liquidate).`);
+  }
+  if (ct.strRec && busteO30Anno > 0 && Math.abs((ct.strRec.maturato || 0) * 60 - busteO30Anno) > 15) {
+    alertList.push(`Nota INAZ: il piede cedolino "Str.c.rec." mostra ${ct.strRec.residue ?? 0}h, ma dalle voci O30−213 risultano ${F(busteO30Anno - buste213Anno)} (verifica sul portale presenze).`);
+  }
+
+  const semIcon = numDiff === 0 && dayDiffs.length === 0 ? '🟢' : '🔴';
+  const semText = numDiff === 0 && dayDiffs.length === 0
+    ? 'Tutto coincide tra App e Busta Paga'
+    : `${numDiff} voci totali e ${dayDiffs.length} giorni con differenze`;
+
+  dash.innerHTML = `
+    <div class="card" style="border-left:4px solid var(--${numDiff === 0 && dayDiffs.length === 0 ? 'green' : 'danger'})">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div>
+          <div style="font-weight:700;font-size:1rem">${semIcon} ${semText}</div>
+          <small class="note" style="margin:2px 0 0">Busta <b>${cap(nomeMese(pdf.bustaYm))}</b> → Presenze <b>${cap(nomeMese(pdf.presenzeYm))}</b></small>
+        </div>
+        <button class="btn sec" style="flex:0;padding:6px 10px;font-size:.75rem" onclick="eliminaBustaPdf('${ym}')">🗑 Rimuovi PDF</button>
+      </div>
+      ${alertList.length ? `<div class="alert" style="margin:10px 0 0">${alertList.map(a => `• ${a}`).join('<br>')}</div>` : ''}
+    </div>
+
+    <div class="card">
+      <div class="h">Confronto totali del mese (App vs Busta)</div>
+      ${rowsHtml}
+      ${festHtml}
+    </div>
+
+    <div class="card">
+      <div class="h">Controllo giorno-per-giorno (Calendario LUL)</div>
+      ${!pdf.hasCalendario
+        ? '<div class="empty">Calendario presenze non presente in questo PDF (normale per i mesi storici come Febbraio 2026).</div>'
+        : dayDiffs.length === 0
+          ? '<div style="color:var(--green);font-weight:600;font-size:.88rem">✓ Tutti i giorni del calendario LUL coincidono con Cronoflex.</div>'
+          : dayDiffs.map(x => `<div class="row" style="align-items:center">
+              <div><b>${String(x.d).padStart(2, '0')}/${ym.slice(5, 7)}</b> <small style="color:var(--muted)">${x.notes.join(' · ')}</small></div>
+              <button class="btn" style="padding:4px 10px;font-size:.75rem" onclick="vaiAlGiornoDaBusta('${x.iso}')">Apri</button>
+            </div>`).join('')}
+    </div>
+
+    <div class="card">
+      <div class="h">Saldi annui dal piede busta (${y})</div>
+      ${ct.ferie ? `<div class="row"><span>Ferie busta (Res. + Da Mat.)</span><b>${((ct.ferie.residue || 0) + (ct.ferie.daMat || 0)).toFixed(2).replace('.', ',')} h <small style="color:var(--muted)">(App fine anno: ${ferieAppTot} h)</small></b></div>` : ''}
+      ${ct.exFest ? `<div class="row"><span>Ex-festività residue busta</span><b>${(ct.exFest.residue || 0).toFixed(2).replace('.', ',')} h <small style="color:var(--muted)">(TOTAnno ${ct.exFest.totAnno || 0}h)</small></b></div>` : ''}
+      <div class="row"><span>Banca ore da voci PDF (${mesiBusteAnno} mesi)</span><b>+${F(busteO30Anno)} − ${F(buste213Anno)} = ${F(busteO30Anno - buste213Anno)} <small style="color:var(--muted)">(App ${y}: +${F(accApp)} − ${F(recApp)}${pz?.bancaRip ? ` + rip. ${F(pz.bancaRip)}` : ''})</small></b></div>
+    </div>
+
+    ${(pdf.vociExtra && pdf.vociExtra.length) ? `<div class="card" style="background:#fff9ee">
+      <div class="h" style="color:#b26a00">Voci extra rilevate nel cedolino (da verificare)</div>
+      ${pdf.vociExtra.map(e => `<div class="row"><span><code>${e.cod}</code> ${escHtml(e.desc)}</span><b>${e.qty ?? ''} ${e.comp != null ? `(${e.comp}€)` : ''}</b></div>`).join('')}
+    </div>` : ''}
+  `;
+}
+
 function caricaBusta() {
   const ym = ymStr(rie.y, rie.m), m = datiMese(ym), b = S.busta[ym] || {}, mine = { pag: m.pag, ban: m.ban, tk: m.tk, repGg1: m.repGg1, repGg2: m.repGg2, rep: m.repMin }; $('bNav').innerHTML = navHTML();
+  if ($('bPdfStatus')) $('bPdfStatus').innerHTML = '';
+  renderBustaDashboard(ym, m, b);
   $('bForm').innerHTML = BF.map(([id, l, k]) => `<div class="f"><label>${l} (da busta, ${isNumBustaKey(k) ? 'numero' : 'h:mm'})</label><input type="text" id="${id}" value="${b[k] || ''}"><small class="note">App: ${isNumBustaKey(k) ? mine[k] : F(mine[k])}</small></div>`).join('');
   const val = (k, s) => isNumBustaKey(k) ? +s : P(s); $('bEsito').innerHTML = BF.map(([id, l, k]) => { if (b[k] === undefined || b[k] === '') return ''; const d = val(k, b[k]) - mine[k]; return `<div class="row"><span>${l}</span><b style="color:var(--${d ? 'danger' : 'green'})">${d ? 'differenza ' + (isNumBustaKey(k) ? (d > 0 ? '+' + d : d) : (d > 0 ? '+' : '−') + F(Math.abs(d))) : '✓ coincide'}</b></div>`; }).join('');
   $('bVer').textContent = S.ver[ym] ? 'Sblocca mese' : 'Segna mese come verificato';
 }
-function salvaBusta() { const ym = ymStr(rie.y, rie.m); mut(() => S.busta[ym] = Object.fromEntries(BF.map(([id, l, k]) => [k, $(id).value.trim()]))); }
+function salvaBusta() {
+  const ym = ymStr(rie.y, rie.m);
+  mut(() => {
+    const prev = S.busta[ym] || {};
+    S.busta[ym] = { ...prev, ...Object.fromEntries(BF.map(([id, l, k]) => [k, $(id).value.trim()])) };
+  });
+}
 const toggleVerBusta = () => toggleVer(ymStr(rie.y, rie.m));
 
 // ---------- Agenda, reperibilità ----------
