@@ -1,5 +1,5 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.79';
+const APP_VERSION = '4.80';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
 const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
@@ -252,8 +252,12 @@ function ripartoAnno(y) {
       out[d] = { ban, pag: pagReq + (banReq - ban), nd: 0, ov: true };
       return;
     }
-    const s = calcDay(d).straordinarioNettoMin, g = getDest(d) || (resto <= 0 ? 'PAGAMENTO' : null), ban = g === 'BANCA' ? Math.min(s, Math.max(0, resto)) : 0; resto -= ban;
-    out[d] = { ban, pag: g === 'PAGAMENTO' ? s : g === 'BANCA' ? s - ban : 0, nd: g ? 0 : s, ov: false };
+    const s = calcDay(d).straordinarioNettoMin;
+    const puoAccantonare = bancaAbilitata(y) && s > 0 && resto >= s;
+    const g = getDest(d) || (!puoAccantonare ? 'PAGAMENTO' : null);
+    const ban = (g === 'BANCA' && puoAccantonare) ? s : 0;
+    resto -= ban;
+    out[d] = { ban, pag: g === 'PAGAMENTO' ? s : (g === 'BANCA' ? s - ban : 0), nd: g ? 0 : s, ov: false };
   });
   _calcCache.riparto[key] = out;
   return out;
@@ -261,7 +265,15 @@ function ripartoAnno(y) {
 const sommaBan = (y, ok) => { const o = ripartoAnno(y), p = pzAttivo(y); return (p ? p.banca || 0 : 0) + Object.keys(o).filter(ok).reduce((a, d) => a + o[d].ban, 0); };
 const accantonatoAnno = y => sommaBan(String(y), () => true), accantonatoPrima = iso => sommaBan(iso.slice(0, 4), d => d < iso);
 const accantonabile = y => bancaAbilitata(y) ? Math.max(0, PARAMETRI.tettoBancaOre - accantonatoAnno(y)) : 0;
-const pienoBanca = iso => !bancaAbilitata(iso.slice(0, 4)) || PARAMETRI.tettoBancaOre - accantonatoPrima(iso) <= 0;
+const residuoBancaPrima = iso => bancaAbilitata(iso.slice(0, 4)) ? Math.max(0, PARAMETRI.tettoBancaOre - accantonatoPrima(iso)) : 0;
+const pienoBanca = (iso, sMin) => {
+  const y = iso.slice(0, 4);
+  if (!bancaAbilitata(y)) return true;
+  const res = residuoBancaPrima(iso);
+  if (res <= 0) return true;
+  const s = sMin !== undefined ? sMin : calcDay(iso).straordinarioNettoMin;
+  return s > 0 && res < s;
+};
 const lunediDi = iso => { const d = D(iso); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return iso0(d); };
 const usoSettimana = iso => S.g.filter(g => g.tipo === 'SMART WORKING' && lunediDi(g.data) === lunediDi(iso)).reduce((a, g) => a + uso(g), 0);
 function residuo(tipo, iso) {
@@ -553,21 +565,28 @@ function aggiornaSchermataOggi() {
   $('recap').innerHTML = recapRows.map(x => `<div class="row"><span>${x[0]}</span><b>${x[1]}</b></div>`).join('');
 }
 const segHTML = (iso, d, pieno) => `<div class="seg"><button class="${d === 'BANCA' ? 'on' : ''}" ${pieno ? 'disabled' : ''} onclick="setDest('BANCA','${iso}')">Monte ore</button><button class="${d === 'PAGAMENTO' ? 'on' : ''}" ${pieno ? 'disabled' : ''} onclick="setDest('PAGAMENTO','${iso}')">Pagamento</button></div>`;
+function msgBloccoBancaOre(iso, s) {
+  const y = iso.slice(0, 4), res = residuoBancaPrima(iso);
+  if (!bancaAbilitata(y)) {
+    return 'Accantonamento non attivo (totale residuo ore accantonate + ferie oltre 50h a fine anno scorso): straordinario automaticamente in Pagamento.';
+  }
+  if (res <= 0) {
+    return `Monte ore annuo di ${F(PARAMETRI.tettoBancaOre)} raggiunto: non è più possibile accantonare, lo straordinario va automaticamente in Pagamento.`;
+  }
+  return `Lo straordinario di ${F(s)} supera il residuo accantonabile (${F(res)}): non potendo essere diviso tra monte ore e pagamento, va interamente in Pagamento.`;
+}
 function avvisaSeTettoBancaOre(iso) {
-  const r = calcDay(iso);
-  if (r.straordinarioNettoMin > 0 && pienoBanca(iso)) {
-    const y = iso.slice(0, 4);
-    const msg = !bancaAbilitata(y)
-      ? `⚠ Accantonamento non attivo: straordinario di ${F(r.straordinarioNettoMin)} destinato automaticamente a Pagamento`
-      : `⚠ Monte ore annuo (${F(PARAMETRI.tettoBancaOre)}) raggiunto: straordinario di ${F(r.straordinarioNettoMin)} destinato automaticamente a Pagamento`;
-    toast(msg);
+  const r = calcDay(iso), s = r.straordinarioNettoMin;
+  if (s > 0 && pienoBanca(iso, s)) {
+    toast(`⚠ ${msgBloccoBancaOre(iso, s)}`);
   }
 }
 function setDest(v, iso) {
   iso = iso || iso0(currentDate);
   if (bloccato(iso)) return;
-  if (v === 'BANCA' && pienoBanca(iso)) {
-    toast(`Monte ore annuo (${F(PARAMETRI.tettoBancaOre)}) raggiunto: straordinario destinato automaticamente a Pagamento`);
+  const s = calcDay(iso).straordinarioNettoMin;
+  if (v === 'BANCA' && pienoBanca(iso, s)) {
+    toast(msgBloccoBancaOre(iso, s));
     mut(() => S.d[iso] = 'PAGAMENTO');
     return;
   }
@@ -609,11 +628,10 @@ function destCard(iso, c) {
     box.innerHTML = `<div class="alert" style="margin-bottom:8px;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ ${isSplitOnly ? 'Ripartizione straordinaria' : 'Quota certificata INAZ'}: <b>${F(ban)}</b> in monte ore${pag ? ` + <b>${F(pag)}</b> in pagamento (+30%)` : ''}${!isSplitOnly ? ` <small style="color:var(--muted)">(da timbrature: ${F(s)})</small>` : ''}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" style="padding:6px 10px;font-size:.78rem;width:auto" onclick="impostaQuotaInaz('${iso}')">Modifica ripartizione</button><button class="btn sec" style="padding:6px 10px;font-size:.78rem;width:auto" onclick="ripristinaQuotaInaz('${iso}')">Ripristina automatico</button></div>`;
     return;
   }
-  const pieno = pienoBanca(iso), d = pieno ? 'PAGAMENTO' : getDest(iso);
-  const msgPieno = !bancaAbilitata(y)
-    ? 'Accantonamento non attivo (totale residuo ore accantonate + ferie oltre 50h a fine anno scorso): straordinario automaticamente in Pagamento.'
-    : `Monte ore annuo di ${F(PARAMETRI.tettoBancaOre)} raggiunto: non è più possibile accantonare, lo straordinario va automaticamente in Pagamento.`;
-  box.innerHTML = `${pieno ? `<div class="alert" style="margin-bottom:8px"><b>⚠ Limite monte ore superato</b><br>${msgPieno}</div>` : (d ? '' : '<div class="warn">⚠ Non hai ancora scelto dove va lo straordinario</div>')}<div class="h">Straordinario di ${F(s)}: ${pieno ? 'destinazione automatica' : 'dove va?'}</div>${segHTML(iso, d, pieno)}<small class="note">${pieno ? 'Scelta bloccata: destinazione automatica in Pagamento' : `Ancora accantonabili ${F(accantonabile(y))}`} · <a href="#" style="color:var(--blue)" onclick="impostaQuotaInaz('${iso}');return false">Rettifica quota INAZ</a></small>`;
+  const pieno = pienoBanca(iso, s), d = pieno ? 'PAGAMENTO' : getDest(iso);
+  const msgPieno = pieno ? msgBloccoBancaOre(iso, s) : '';
+  const resPr = residuoBancaPrima(iso);
+  box.innerHTML = `${pieno ? `<div class="alert" style="margin-bottom:8px"><b>⚠ ${resPr > 0 && bancaAbilitata(y) ? 'Residuo monte ore insufficiente' : 'Limite monte ore superato'}</b><br>${msgPieno}</div>` : (d ? '' : '<div class="warn">⚠ Non hai ancora scelto dove va lo straordinario</div>')}<div class="h">Straordinario di ${F(s)}: ${pieno ? 'destinazione automatica' : 'dove va?'}</div>${segHTML(iso, d, pieno)}<small class="note">${pieno ? 'Scelta bloccata: destinazione automatica in Pagamento' : `Ancora accantonabili ${F(accantonabile(y))}`} · <a href="#" style="color:var(--blue)" onclick="impostaQuotaInaz('${iso}');return false">Rettifica quota INAZ</a></small>`;
 }
 function renderReg(tG, gG, iso) {
   const ts = S.t.filter(t => t.data === iso).sort((a, b) => P(a.ora) - P(b.ora)), ib = (fn, ic, cls, l) => `<button class="ib ${cls}" onclick="${fn}" aria-label="${l}">${ic}</button>`, mi = mancataInfo(iso);
@@ -1718,7 +1736,7 @@ function renderGiornoStorico(d) {
     + `<button class="ib" onclick="currentDate=D('${d}');pagina('oggi')" aria-label="Apri giornata">${IC.pen}</button></span></div>`
     + dmHTML
     + `${al.length ? `<div class="chips">${al.map(a => `<button class="chip" onclick="fix('${d}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div>` : ''}`
-    + `${(S.strInaz && S.strInaz[d]) ? (() => { const rpDay = ripartoAnno(d.slice(0, 4))[d] || S.strInaz[d]; return `<div class="alert" style="margin-top:8px;margin-bottom:0;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ Ripartizione: <b>${F(rpDay.ban)}</b> monte ore${rpDay.pag ? ` + <b>${F(rpDay.pag)}</b> pagam. (+30%)` : ''}</div>`; })() : (nd && !S.ver[d.slice(0, 7)] ? (pienoBanca(d) ? `<div class="alert" style="margin-top:8px;margin-bottom:0">⚠ Monte ore raggiunto (${F(PARAMETRI.tettoBancaOre)}): straordinario automaticamente in Pagamento</div>` : `<div class="${g ? '' : 'warn'}" style="margin-top:8px">${g ? '' : '⚠ Scegli: '}${segHTML(d, g, false)}</div>`) : '')}`;
+    + `${(S.strInaz && S.strInaz[d]) ? (() => { const rpDay = ripartoAnno(d.slice(0, 4))[d] || S.strInaz[d]; return `<div class="alert" style="margin-top:8px;margin-bottom:0;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ Ripartizione: <b>${F(rpDay.ban)}</b> monte ore${rpDay.pag ? ` + <b>${F(rpDay.pag)}</b> pagam. (+30%)` : ''}</div>`; })() : (nd && !S.ver[d.slice(0, 7)] ? (pienoBanca(d, r.straordinarioNettoMin) ? `<div class="alert" style="margin-top:8px;margin-bottom:0">⚠ ${msgBloccoBancaOre(d, r.straordinarioNettoMin)}</div>` : `<div class="${g ? '' : 'warn'}" style="margin-top:8px">${g ? '' : '⚠ Scegli: '}${segHTML(d, g, false)}</div>`) : '')}`;
   return el;
 }
 
