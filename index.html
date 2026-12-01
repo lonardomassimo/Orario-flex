@@ -1,5 +1,5 @@
 ﻿<!DOCTYPE html>
-<html lang="it" data-ver="4.79">
+<html lang="it" data-ver="4.80">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -103,6 +103,14 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
   .ag-cal-ev{font-size:.58rem;padding:1px 2px}
   .ag-cal-more,.ag-cal-todo{font-size:.56rem}
 }
+.drawer details.nav-sub{margin:2px 0}
+.drawer details.nav-sub summary{list-style:none;display:flex;align-items:center;justify-content:space-between;padding:11px 10px;border-radius:10px;font-size:.95rem;font-weight:700;cursor:pointer;color:var(--navy)}
+.drawer details.nav-sub summary::-webkit-details-marker{display:none}
+.drawer details.nav-sub summary:hover{background:var(--bg)}
+.drawer details.nav-sub summary::after{content:'▸';font-size:.82rem;color:var(--muted);transition:transform .15s}
+.drawer details.nav-sub[open] summary::after{transform:rotate(90deg)}
+.drawer .nav-sub-list{display:grid;gap:2px;margin:2px 0 6px 12px;padding-left:8px;border-left:2px solid var(--line)}
+.drawer .nav-sub-list button{padding:8px 10px;font-size:.88rem;font-weight:500;color:var(--ink)}
 </style>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 </head>
@@ -135,8 +143,31 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
 
   <div style="border-top:1px solid var(--line);margin:14px 0 10px"></div>
   <button onclick="window.open('guida_regole.html','_blank')" style="font-weight:700;color:var(--blue)">📖 Guida &amp; Regole Orario</button>
-  <button onclick="pagina('strumenti')" style="font-weight:700;color:var(--navy)">🛠️ Strumenti</button>
-  <button onclick="pagina('opzioni')" style="font-weight:700;color:var(--navy)">⚙️ Opzioni dell'app</button>
+
+  <details class="nav-sub">
+    <summary>🛠️ Strumenti</summary>
+    <div class="nav-sub-list">
+      <button onclick="pagina('busta')">💶 Verifica busta paga</button>
+      <button onclick="apriMenu();esportaExcelDirigente(false)">📥 Scarica Excel dirigenza</button>
+      <button onclick="apriMenu();apriModalModelloExcel()">⚙️ Modello Excel (.xlsx)</button>
+      <button onclick="pagina('rep')">📟 Reperibilità e rincalzo</button>
+      <button onclick="pagina('chiusure')">🏢 Chiusure aziendali</button>
+      <button onclick="pagina('strumenti')" style="color:var(--muted)">📋 Tutti gli strumenti</button>
+    </div>
+  </details>
+
+  <details class="nav-sub">
+    <summary>⚙️ Opzioni dell'app</summary>
+    <div class="nav-sub-list">
+      <button onclick="pagina('parametri')">⏱️ Parametri orario</button>
+      <button onclick="apriMenu();apriPZ()">🎯 Punto Zero contatori</button>
+      <button onclick="pagina('opzioni')">🔔 Notifiche promemoria</button>
+      <button onclick="apriMenu();apriModalOutlook()">📆 Collega agenda</button>
+      <button onclick="apriMenu();apriModalSyncCloud()">☁️ Account e Sync Cloud</button>
+      <button onclick="apriMenu();apriSync()">💾 Backup locale (.json)</button>
+      <button onclick="pagina('opzioni')" style="color:var(--muted)">⚙️ Tutte le opzioni</button>
+    </div>
+  </details>
 </nav></div>
 
 <div id="repBanner"></div>
@@ -253,20 +284,7 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
   </div>
   <div id="storicoList"></div>
 </section>
-<section class="pg" id="p-riepilogo"><div id="rieNav"></div>  <div class="card" style="border-left:4px solid #107c41;background:rgba(16,124,65,0.03)">
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-      <div style="flex:1;min-width:210px">
-        <h4 style="margin:0 0 4px;color:#107c41">📊 Esportazione Excel Ufficiale Dirigenza</h4>
-        <small class="note" style="margin:0">Impaginazione 100% identica al modello AGESP (loghi, bordi, formule e quadro annuo). Aggiorna in modo incrementale il mese selezionato e riparte pulito ogni nuovo anno.</small>
-      </div>
-      <div style="display:flex;gap:6px;align-items:center">
-        <button class="btn sec" style="padding:8px 11px;flex:none;border-color:#107c41;color:#107c41" onclick="apriModalModelloExcel()" title="Gestisci o carica nuovo modello .xlsx">⚙️ Modello</button>
-        <button class="btn main" style="background:#107c41;border-color:#107c41;padding:8px 15px" onclick="esportaExcelDirigente(false)">📥 Scarica Excel (.xlsx)</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="card" id="rieMese"></div><div class="card" id="rieAnno"></div><div class="card"><div class="h">Punto zero</div><small class="note" id="pzInfo" style="margin:0 0 8px"></small><button class="btn" style="width:100%" onclick="apriPZ()">Imposta a zero i contatori</button></div></section>
+<section class="pg" id="p-riepilogo"><div id="rieNav"></div><div class="card" id="rieMese"></div><div class="card" id="rieAnno"></div><div class="card"><div class="h">Punto zero</div><small class="note" id="pzInfo" style="margin:0 0 8px"></small><button class="btn" style="width:100%" onclick="apriPZ()">Imposta a zero i contatori</button></div></section>
 <section class="pg" id="p-busta">
   <div id="bNav"></div>
   <div class="card">
@@ -912,6 +930,6 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
   </div>
 </div>
 
-<script src="calculator.js?v=4.79"></script><script src="payslip-parser.js?v=4.79"></script><script src="app.js?v=4.79"></script><script type="module" src="firebase-sync.js?v=4.79"></script>
+<script src="calculator.js?v=4.80"></script><script src="payslip-parser.js?v=4.80"></script><script src="app.js?v=4.80"></script><script type="module" src="firebase-sync.js?v=4.80"></script>
 </body>
 </html>
