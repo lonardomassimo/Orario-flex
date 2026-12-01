@@ -1,5 +1,5 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.75';
+const APP_VERSION = '4.76';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
 const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
@@ -2065,7 +2065,7 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
     { l: `Ticket${v.tkVal ? ` (${v.tkVal}€)` : ''}`, app: m.tk, bus: v.tk || 0, tipo: 'num', always: true },
     { l: 'Smart Working (625)', app: m.sw, bus: v.swMin || 0, tipo: 'min', always: true },
     { l: 'Ferie godute (9FFI)', app: m.gt['FERIE'] || 0, bus: v.ferieMin || 0, tipo: 'min', always: true },
-    { l: 'Ore lavorate in sede / ordinarie', app: m.lav, bus: pdf.oreLavMin || 0, tipo: 'min', always: true },
+    { l: 'Ore lavorate ordinarie (sede + SW)', app: m.ord + m.sw, bus: pdf.oreLavMin || 0, tipo: 'min', always: true },
     { l: 'Giorni lavorati (GG. Lav.)', app: m.ggLav, bus: pdf.ggLav || 0, tipo: 'num', always: false },
     { l: 'Visite mediche (31SI / PRE)', app: m.gt['VISITA MEDICA'] || 0, bus: v.visiteMin || 0, tipo: 'min', always: false },
     { l: `Donazione sangue (DON)${v.donPeriodi?.length ? ` · ${v.donPeriodi.join(', ')}` : ''}`, app: m.gt['DONAZIONE SANGUE'] ? Math.round((m.gt['DONAZIONE SANGUE'] || 0) / 480) || 1 : 0, bus: v.donGg || 0, tipo: 'gg', always: false },
@@ -2108,34 +2108,37 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
     </div>`;
   }
 
-  // 3. Diff giorno-per-giorno dal calendario LUL (sul mese presenze M-1)
+  // 3. Diff giorno-per-giorno dal calendario presenze della busta (LUL = Libro Unico del Lavoro)
   const dayDiffs = [];
   if (pdf.hasCalendario && pdf.calendario) {
+    const rpAnno = ripartoAnno(y);
     const lastD = ultimoMese(+y, +presYm.slice(5, 7));
     for (let d = 1; d <= lastD; d++) {
       const iso = `${presYm}-${String(d).padStart(2, '0')}`;
       const rApp = calcDay(iso);
+      const rpDay = rpAnno[iso];
       const cBus = pdf.calendario[d] || { ordMin: 0, strMin: 0, ass: [] };
       const notes = [];
 
       const appOrdPlusSw = rApp.oreOrdinarieMin + (rApp.smartWorkingMin || 0);
       if (Math.abs(appOrdPlusSw - cBus.ordMin) > 0 && Math.abs(rApp.oreOrdinarieMin - cBus.ordMin) > 0) {
-        notes.push(`Ord App ${F(rApp.oreOrdinarieMin)}${rApp.smartWorkingMin ? `+SW ${F(rApp.smartWorkingMin)}` : ''} vs LUL ${F(cBus.ordMin)}`);
+        notes.push(`Ordinarie App ${F(appOrdPlusSw)} vs Busta ${F(cBus.ordMin)}`);
       }
-      if (rApp.straordinarioNettoMin !== cBus.strMin) {
-        notes.push(`Str App ${F(rApp.straordinarioNettoMin)} vs LUL ${F(cBus.strMin)}`);
+      const appStr = (S.strInaz && S.strInaz[iso] && rpDay) ? (rpDay.ban + rpDay.pag) : rApp.straordinarioNettoMin;
+      if (appStr !== cBus.strMin) {
+        notes.push(`Straord. App ${F(appStr)} vs Busta ${F(cBus.strMin)}`);
       }
       (cBus.ass || []).forEach(a => {
         const mapped = BUSTA_ASS_MAP[a.causale];
         if (!mapped) {
-          notes.push(`Causale LUL ${a.causale} ${F(a.min)}`);
+          notes.push(`Causale Busta ${a.causale} ${F(a.min)}`);
         } else {
           const appAss = isRecupero(mapped)
             ? ((rApp.giustPerTipo?.['ORE RECUPERO'] || 0) + (rApp.giustPerTipo?.['ORE RECUPERO STRAORDINARI'] || 0))
             : (rApp.giustPerTipo?.[mapped] || 0);
           const diffAss = Math.abs(appAss - a.min);
           if (diffAss > 0 && !(mapped === 'DONAZIONE SANGUE' && appAss > 0)) {
-            notes.push(`${a.causale} App ${F(appAss)} vs LUL ${F(a.min)}`);
+            notes.push(`${a.causale} App ${F(appAss)} vs Busta ${F(a.min)}`);
           }
         }
       });
@@ -2193,11 +2196,12 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
     </div>
 
     <div class="card">
-      <div class="h">Controllo giorno-per-giorno ${cap(nomeMese(presYm))} (Calendario LUL)</div>
+      <div class="h">Controllo giorno-per-giorno (${cap(nomeMese(presYm))})</div>
+      <small class="note" style="margin:0 0 8px">Confronta le timbrature dell'app con la tabella presenze 1–31 (LUL) in fondo alla busta paga.</small>
       ${!pdf.hasCalendario
-        ? '<div class="empty">Calendario presenze non presente in questo PDF (normale per i mesi storici come Febbraio 2026).</div>'
+        ? '<div class="empty">Tabella presenze non presente in questo PDF (normale per i mesi storici come Febbraio 2026).</div>'
         : dayDiffs.length === 0
-          ? '<div style="color:var(--green);font-weight:600;font-size:.88rem">✓ Tutti i giorni del calendario LUL coincidono con Cronoflex.</div>'
+          ? '<div style="color:var(--green);font-weight:600;font-size:.88rem">✓ Tutti i giorni della tabella presenze in busta coincidono con Cronoflex.</div>'
           : dayDiffs.map(x => `<div class="row" style="align-items:center">
               <div><b>${String(x.d).padStart(2, '0')}/${presYm.slice(5, 7)}</b> <small style="color:var(--muted)">${x.notes.join(' · ')}</small></div>
               <button class="btn" style="padding:4px 10px;font-size:.75rem" onclick="vaiAlGiornoDaBusta('${x.iso}')">Apri</button>
@@ -2205,10 +2209,10 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
     </div>
 
     <div class="card">
-      <div class="h">Saldi annui dal piede busta (${y})</div>
-      ${ct.ferie ? `<div class="row"><span>Ferie busta (Res. + Da Mat.)</span><b>${((ct.ferie.residue || 0) + (ct.ferie.daMat || 0)).toFixed(2).replace('.', ',')} h <small style="color:var(--muted)">(App fine anno: ${ferieAppTot} h)</small></b></div>` : ''}
-      ${ct.exFest ? `<div class="row"><span>Ex-festività residue busta</span><b>${(ct.exFest.residue || 0).toFixed(2).replace('.', ',')} h <small style="color:var(--muted)">(TOTAnno ${ct.exFest.totAnno || 0}h)</small></b></div>` : ''}
-      <div class="row"><span>Banca ore da voci PDF (${mesiBusteAnno} mesi)</span><b>+${F(busteO30Anno)} − ${F(buste213Anno)} = ${F(busteO30Anno - buste213Anno)} <small style="color:var(--muted)">(App ${y}: +${F(accApp)}${extra4Nov(y) ? ' + 4nov ' + F(extra4Nov(y)) : ''} − ${F(recApp)}${pz?.bancaRip ? ` + rip. ${F(pz.bancaRip)}` : ''})</small></b></div>
+      <div class="h">Riepilogo contatori in fondo alla busta (${y})</div>
+      ${ct.ferie ? `<div class="row"><span>Ferie residue a fine anno (busta vs app)</span><b>${((ct.ferie.residue || 0) + (ct.ferie.daMat || 0)).toFixed(2).replace('.', ',')} h <small style="color:var(--muted)">(App: ${ferieAppTot} h)</small></b></div>` : ''}
+      ${ct.exFest ? `<div class="row"><span>Ex-festività ancora da usare in busta</span><b>${(ct.exFest.residue || 0).toFixed(2).replace('.', ',')} h <small style="color:var(--muted)">(su ${ct.exFest.totAnno || 0} h annue)</small></b></div>` : ''}
+      <div class="row"><span>Banca ore reale da voci PDF (${mesiBusteAnno} mesi)</span><b>+${F(busteO30Anno)} − ${F(buste213Anno)} = ${F(busteO30Anno - buste213Anno)} <small style="color:var(--muted)">(App ${y}: +${F(accApp)}${extra4Nov(y) ? ' + 4nov ' + F(extra4Nov(y)) : ''} − ${F(recApp)}${pz?.bancaRip ? ` + rip. ${F(pz.bancaRip)}` : ''})</small></b></div>
     </div>
 
     ${(pdf.vociExtra && pdf.vociExtra.length) ? `<div class="card" style="background:#fff9ee">
