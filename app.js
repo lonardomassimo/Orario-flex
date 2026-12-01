@@ -1,5 +1,5 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.73';
+const APP_VERSION = '4.74';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
 const VUOTO = () => ({ t: [], g: [], d: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
@@ -1892,6 +1892,29 @@ const BUSTA_ASS_MAP = {
   AFL: 'CONGEDO PARENTALE'
 };
 
+function prevYmStr(ym) {
+  let y = +ym.slice(0, 4), m = +ym.slice(5, 7) - 1;
+  if (m < 1) { m = 12; y--; }
+  return `${y}-${String(m).padStart(2, '0')}`;
+}
+
+function migraBusteSuMeseCompetenza() {
+  const keys = Object.keys(S.busta || {});
+  const daSpostare = keys.filter(k => {
+    const by = S.busta[k]?.pdf?.bustaYm;
+    return by && by !== k && !S.busta[by]?.pdf;
+  });
+  if (!daSpostare.length) return;
+  mut(() => {
+    daSpostare.forEach(k => {
+      const entry = S.busta[k];
+      const by = entry.pdf.bustaYm;
+      S.busta[by] = entry;
+      delete S.busta[k];
+    });
+  });
+}
+
 function vaiAlGiornoDaBusta(iso) {
   currentDate = new Date(iso + 'T12:00:00');
   pagina('oggi');
@@ -1920,8 +1943,9 @@ async function caricaBustaPdf(ev) {
   if (importati.length) {
     mut(() => {
       importati.forEach(p => {
-        const prev = S.busta[p.presenzeYm] || {};
-        S.busta[p.presenzeYm] = {
+        const keyYm = p.bustaYm || p.presenzeYm;
+        const prev = S.busta[keyYm] || {};
+        S.busta[keyYm] = {
           ...prev,
           pag: p.voci.pagMin ? F(p.voci.pagMin) : '0:00',
           ban: p.voci.banMin ? F(p.voci.banMin) : '0:00',
@@ -1933,14 +1957,15 @@ async function caricaBustaPdf(ev) {
         };
       });
     });
-    importati.sort((a, b) => a.presenzeYm.localeCompare(b.presenzeYm));
-    const ultimo = importati[importati.length - 1].presenzeYm;
+    importati.sort((a, b) => (a.bustaYm || a.presenzeYm).localeCompare(b.bustaYm || b.presenzeYm));
+    const primo = importati[0].bustaYm || importati[0].presenzeYm;
+    const ultimo = importati[importati.length - 1].bustaYm || importati[importati.length - 1].presenzeYm;
     rie.y = +ultimo.slice(0, 4);
     rie.m = +ultimo.slice(5, 7);
     caricaBusta();
     toast(importati.length === 1
-      ? `Busta importata su ${nomeMese(ultimo)}`
-      : `Importate ${importati.length} buste (${nomeMese(importati[0].presenzeYm)} → ${nomeMese(ultimo)})`);
+      ? `Busta di ${nomeMese(ultimo)} importata`
+      : `Importate ${importati.length} buste (${nomeMese(primo)} → ${nomeMese(ultimo)})`);
   }
 
   if (errori.length && st) {
@@ -1950,29 +1975,29 @@ async function caricaBustaPdf(ev) {
   }
 }
 
-function eliminaBustaPdf(ym) {
-  if (!confirm(`Rimuovere i dati PDF importati per ${nomeMese(ym)}?`)) return;
+function eliminaBustaPdf(bustaYm) {
+  if (!confirm(`Rimuovere i dati PDF importati per la busta di ${nomeMese(bustaYm)}?`)) return;
   mut(() => {
-    if (S.busta[ym]) {
-      delete S.busta[ym].pdf;
+    if (S.busta[bustaYm]) {
+      delete S.busta[bustaYm].pdf;
     }
   });
   caricaBusta();
 }
 
-function renderBustaDashboard(ym, m, b) {
+function renderBustaDashboard(bustaYm, presYm, m, b) {
   const dash = $('bDashboard');
   if (!dash) return;
   const pdf = b?.pdf;
   if (!pdf) {
-    dash.innerHTML = `<div class="card"><div class="empty">Nessun PDF caricato per <b>${cap(nomeMese(ym))}</b>. Premi <b>📄 Carica PDF Busta</b> qui sopra per analizzare automaticamente questo mese (o seleziona più mesi insieme).</div></div>`;
+    dash.innerHTML = `<div class="card"><div class="empty">Nessun PDF caricato per la busta di <b>${cap(nomeMese(bustaYm))}</b> (verifica presenze di <b>${cap(nomeMese(presYm))}</b>). Premi <b>📄 Carica PDF Busta</b> qui sopra per importarlo.</div></div>`;
     return;
   }
 
   const v = pdf.voci || {};
-  const y = ym.slice(0, 4);
+  const y = presYm.slice(0, 4);
 
-  // 1. Righe confronto totali del mese
+  // 1. Righe confronto totali del mese presenze (M-1)
   const righe = [
     { l: 'Straordinario in monte ore (O30)', app: m.ban, bus: v.banMin || 0, tipo: 'min', always: true },
     { l: 'Straordinario pagato (681/S30I)', app: m.pag, bus: v.pagMin || 0, tipo: 'min', always: true },
@@ -2014,26 +2039,25 @@ function renderBustaDashboard(ym, m, b) {
 
   // 2. Festività non goduta (4Z5I) sul mese della busta
   let festHtml = '';
-  const bustaM = pdf.bustaYm ? datiMese(pdf.bustaYm) : null;
+  const bustaM = bustaYm ? datiMese(bustaYm) : null;
   if ((v.festNonGodGg || 0) > 0 || (bustaM && bustaM.festDom.length > 0)) {
     const domStr = bustaM && bustaM.festDom.length ? bustaM.festDom.map(d => d.slice(8) + '/' + d.slice(5, 7)).join(', ') : 'nessuna';
     festHtml = `<div class="row">
-      <span>Festività non goduta 4Z5I (comp. ${cap(nomeMese(pdf.bustaYm))}, no 4 Nov)</span>
+      <span>Festività non goduta 4Z5I (comp. ${cap(nomeMese(bustaYm))}, no 4 Nov)</span>
       <b>Busta ${v.festNonGodGg || 0} gg · Dom. fest.: ${domStr}</b>
     </div>`;
   }
 
-  // 3. Diff giorno-per-giorno dal calendario LUL
+  // 3. Diff giorno-per-giorno dal calendario LUL (sul mese presenze M-1)
   const dayDiffs = [];
   if (pdf.hasCalendario && pdf.calendario) {
-    const lastD = ultimoMese(+y, +ym.slice(5, 7));
+    const lastD = ultimoMese(+y, +presYm.slice(5, 7));
     for (let d = 1; d <= lastD; d++) {
-      const iso = `${ym}-${String(d).padStart(2, '0')}`;
+      const iso = `${presYm}-${String(d).padStart(2, '0')}`;
       const rApp = calcDay(iso);
       const cBus = pdf.calendario[d] || { ordMin: 0, strMin: 0, ass: [] };
       const notes = [];
 
-      // Nota: in INAZ ORDINARIE = lavoro in sede + SW (se presente in sede/SW), mentre App oreOrdinarieMin è in sede e smartWorkingMin è SW
       const appOrdPlusSw = rApp.oreOrdinarieMin + (rApp.smartWorkingMin || 0);
       if (Math.abs(appOrdPlusSw - cBus.ordMin) > 0 && Math.abs(rApp.oreOrdinarieMin - cBus.ordMin) > 0) {
         notes.push(`Ord App ${F(rApp.oreOrdinarieMin)}${rApp.smartWorkingMin ? `+SW ${F(rApp.smartWorkingMin)}` : ''} vs LUL ${F(cBus.ordMin)}`);
@@ -2063,8 +2087,8 @@ function renderBustaDashboard(ym, m, b) {
   // 4. Saldi annui (Ferie, Ex-festività, Banca ore reale)
   const ct = pdf.contatori || {};
   let busteO30Anno = 0, buste213Anno = 0, mesiBusteAnno = 0;
-  Object.entries(S.busta || {}).forEach(([k, val]) => {
-    if (k.startsWith(y + '-') && val?.pdf?.voci) {
+  Object.values(S.busta || {}).forEach(val => {
+    if (val?.pdf?.presenzeYm?.startsWith(y + '-') && val?.pdf?.voci) {
       busteO30Anno += (val.pdf.voci.banMin || 0);
       buste213Anno += (val.pdf.voci.recGodMin || 0);
       mesiBusteAnno++;
@@ -2078,7 +2102,7 @@ function renderBustaDashboard(ym, m, b) {
   let alertList = [];
   if (v.mancateAddeb > 0) alertList.push(`Trattenuta per ${v.mancateAddeb} mancate timbrature (voce 210).`);
   if (v.ritardiMin > 0) alertList.push(`Trattenuta ritardo di ${F(v.ritardiMin)} (voce 007I).`);
-  if (ct.exFest && (ct.exFest.residue || 0) > 0 && +ym.slice(5, 7) >= 10) {
+  if (ct.exFest && (ct.exFest.residue || 0) > 0 && +presYm.slice(5, 7) >= 10) {
     alertList.push(`Ex-festività residue in busta: ${ct.exFest.residue.toFixed(2).replace('.', ',')} h (scadono a fine anno se non usate/liquidate).`);
   }
   if (ct.strRec && busteO30Anno > 0 && Math.abs((ct.strRec.maturato || 0) * 60 - busteO30Anno) > 15) {
@@ -2095,27 +2119,27 @@ function renderBustaDashboard(ym, m, b) {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div>
           <div style="font-weight:700;font-size:1rem">${semIcon} ${semText}</div>
-          <small class="note" style="margin:2px 0 0">Busta <b>${cap(nomeMese(pdf.bustaYm))}</b> → Presenze <b>${cap(nomeMese(pdf.presenzeYm))}</b></small>
+          <small class="note" style="margin:2px 0 0">📄 Busta di <b>${cap(nomeMese(bustaYm))}</b> → Verifica presenze di <b>${cap(nomeMese(presYm))}</b></small>
         </div>
-        <button class="btn sec" style="flex:0;padding:6px 10px;font-size:.75rem" onclick="eliminaBustaPdf('${ym}')">🗑 Rimuovi PDF</button>
+        <button class="btn sec" style="flex:0;padding:6px 10px;font-size:.75rem" onclick="eliminaBustaPdf('${bustaYm}')">🗑 Rimuovi PDF</button>
       </div>
       ${alertList.length ? `<div class="alert" style="margin:10px 0 0">${alertList.map(a => `• ${a}`).join('<br>')}</div>` : ''}
     </div>
 
     <div class="card">
-      <div class="h">Confronto totali del mese (App vs Busta)</div>
+      <div class="h">Confronto totali presenze ${cap(nomeMese(presYm))} (App vs Busta)</div>
       ${rowsHtml}
       ${festHtml}
     </div>
 
     <div class="card">
-      <div class="h">Controllo giorno-per-giorno (Calendario LUL)</div>
+      <div class="h">Controllo giorno-per-giorno ${cap(nomeMese(presYm))} (Calendario LUL)</div>
       ${!pdf.hasCalendario
         ? '<div class="empty">Calendario presenze non presente in questo PDF (normale per i mesi storici come Febbraio 2026).</div>'
         : dayDiffs.length === 0
           ? '<div style="color:var(--green);font-weight:600;font-size:.88rem">✓ Tutti i giorni del calendario LUL coincidono con Cronoflex.</div>'
           : dayDiffs.map(x => `<div class="row" style="align-items:center">
-              <div><b>${String(x.d).padStart(2, '0')}/${ym.slice(5, 7)}</b> <small style="color:var(--muted)">${x.notes.join(' · ')}</small></div>
+              <div><b>${String(x.d).padStart(2, '0')}/${presYm.slice(5, 7)}</b> <small style="color:var(--muted)">${x.notes.join(' · ')}</small></div>
               <button class="btn" style="padding:4px 10px;font-size:.75rem" onclick="vaiAlGiornoDaBusta('${x.iso}')">Apri</button>
             </div>`).join('')}
     </div>
@@ -2135,21 +2159,30 @@ function renderBustaDashboard(ym, m, b) {
 }
 
 function caricaBusta() {
-  const ym = ymStr(rie.y, rie.m), m = datiMese(ym), b = S.busta[ym] || {}, mine = { pag: m.pag, ban: m.ban, tk: m.tk, repGg1: m.repGg1, repGg2: m.repGg2, rep: m.repMin }; $('bNav').innerHTML = navHTML();
+  migraBusteSuMeseCompetenza();
+  const bustaYm = ymStr(rie.y, rie.m);
+  const b = S.busta[bustaYm] || {};
+  const presYm = b?.pdf?.presenzeYm || prevYmStr(bustaYm);
+  const m = datiMese(presYm), mine = { pag: m.pag, ban: m.ban, tk: m.tk, repGg1: m.repGg1, repGg2: m.repGg2, rep: m.repMin };
+  $('bNav').innerHTML = navHTML();
   if ($('bPdfStatus')) $('bPdfStatus').innerHTML = '';
-  renderBustaDashboard(ym, m, b);
-  $('bForm').innerHTML = BF.map(([id, l, k]) => `<div class="f"><label>${l} (da busta, ${isNumBustaKey(k) ? 'numero' : 'h:mm'})</label><input type="text" id="${id}" value="${b[k] || ''}"><small class="note">App: ${isNumBustaKey(k) ? mine[k] : F(mine[k])}</small></div>`).join('');
+  renderBustaDashboard(bustaYm, presYm, m, b);
+  $('bForm').innerHTML = BF.map(([id, l, k]) => `<div class="f"><label>${l} (da busta, ${isNumBustaKey(k) ? 'numero' : 'h:mm'})</label><input type="text" id="${id}" value="${b[k] || ''}"><small class="note">App (${cap(nomeMese(presYm))}): ${isNumBustaKey(k) ? mine[k] : F(mine[k])}</small></div>`).join('');
   const val = (k, s) => isNumBustaKey(k) ? +s : P(s); $('bEsito').innerHTML = BF.map(([id, l, k]) => { if (b[k] === undefined || b[k] === '') return ''; const d = val(k, b[k]) - mine[k]; return `<div class="row"><span>${l}</span><b style="color:var(--${d ? 'danger' : 'green'})">${d ? 'differenza ' + (isNumBustaKey(k) ? (d > 0 ? '+' + d : d) : (d > 0 ? '+' : '−') + F(Math.abs(d))) : '✓ coincide'}</b></div>`; }).join('');
-  $('bVer').textContent = S.ver[ym] ? 'Sblocca mese' : 'Segna mese come verificato';
+  $('bVer').textContent = S.ver[presYm] ? `Sblocca ${cap(nomeMese(presYm))}` : `Segna ${cap(nomeMese(presYm))} come verificato`;
 }
 function salvaBusta() {
-  const ym = ymStr(rie.y, rie.m);
+  const bustaYm = ymStr(rie.y, rie.m);
   mut(() => {
-    const prev = S.busta[ym] || {};
-    S.busta[ym] = { ...prev, ...Object.fromEntries(BF.map(([id, l, k]) => [k, $(id).value.trim()])) };
+    const prev = S.busta[bustaYm] || {};
+    S.busta[bustaYm] = { ...prev, ...Object.fromEntries(BF.map(([id, l, k]) => [k, $(id).value.trim()])) };
   });
 }
-const toggleVerBusta = () => toggleVer(ymStr(rie.y, rie.m));
+function toggleVerBusta() {
+  const bustaYm = ymStr(rie.y, rie.m);
+  const presYm = S.busta[bustaYm]?.pdf?.presenzeYm || prevYmStr(bustaYm);
+  toggleVer(presYm);
+}
 
 // ---------- Agenda, reperibilità ----------
 function caricaAgenda() {
