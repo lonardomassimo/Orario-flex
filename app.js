@@ -1,5 +1,5 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.77';
+const APP_VERSION = '4.78';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
 const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
@@ -2613,10 +2613,21 @@ function puliziaFired() {
 }
 const NOTIF_DEF = { ingresso: true, pausa: true, uscitaTodo: true, impegni: true, reperibilita: true };
 const getNotifCfg = () => Object.assign({}, NOTIF_DEF, S.notif || {});
+const hasNativeNotifBridge = () => !!(window.AndroidBridge && typeof window.AndroidBridge.getNotificationPermissionStatus === 'function');
+window.__cfNativeNotifPermChanged = p => {
+  aggiornaUINotifiche();
+  toast(p === 'granted' ? 'Notifiche Android attivate ✓' : 'Notifiche Android non consentite');
+  if (p === 'granted') controlli();
+};
 function aggiornaUINotifiche() {
   const b = $('notifStatusBadge');
   if (b) {
-    if (!('Notification' in window)) { b.textContent = 'Non supportate'; b.className = 'bd'; }
+    if (hasNativeNotifBridge()) {
+      const st = window.AndroidBridge.getNotificationPermissionStatus();
+      if (st === 'granted') { b.textContent = 'Attive (Android) ✓'; b.className = 'bd g'; }
+      else if (st === 'denied') { b.textContent = 'Bloccate su Android'; b.className = 'bd r'; }
+      else { b.textContent = 'Da attivare'; b.className = 'bd am'; }
+    } else if (!('Notification' in window)) { b.textContent = 'Non supportate'; b.className = 'bd'; }
     else if (Notification.permission === 'granted') { b.textContent = 'Attive ✓'; b.className = 'bd g'; }
     else if (Notification.permission === 'denied') { b.textContent = 'Bloccate dal browser'; b.className = 'bd r'; }
     else { b.textContent = 'Da attivare'; b.className = 'bd am'; }
@@ -2638,6 +2649,12 @@ function salvaNotifCfg() {
   toast('Preferenze notifiche salvate ✓');
 }
 function mostraNotificaSW(tit, corpo, tag, dati, renotify = false) {
+  if (hasNativeNotifBridge()) {
+    if (window.AndroidBridge.getNotificationPermissionStatus() === 'granted' && typeof window.AndroidBridge.showNativeReminderNotification === 'function') {
+      window.AndroidBridge.showNativeReminderNotification(tit, corpo, tag || tit);
+    }
+    return;
+  }
   if (!('Notification' in window) || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
   navigator.serviceWorker.ready.then(r => r.showNotification(tit, {
     body: corpo, icon: 'icon-192.png', badge: 'icon-192.png',
@@ -2645,7 +2662,12 @@ function mostraNotificaSW(tit, corpo, tag, dati, renotify = false) {
   })).catch(() => {});
 }
 function chiudiNotificaTag(tag) {
-  if (!navigator.serviceWorker || !tag) return;
+  if (!tag) return;
+  if (hasNativeNotifBridge() && typeof window.AndroidBridge.cancelNativeNotification === 'function') {
+    window.AndroidBridge.cancelNativeNotification(tag);
+    return;
+  }
+  if (!navigator.serviceWorker) return;
   navigator.serviceWorker.ready.then(r => r.getNotifications({ tag }).then(list => list.forEach(n => n.close()))).catch(() => {});
 }
 function notifica(tit, corpo, k, dati) {
@@ -2654,6 +2676,13 @@ function notifica(tit, corpo, k, dati) {
   mostraNotificaSW(tit, corpo, k || tit, dati || '', true);
 }
 function abilitaNotifiche() {
+  if (hasNativeNotifBridge()) {
+    if (typeof window.AndroidBridge.requestNotificationPermission === 'function') {
+      window.AndroidBridge.requestNotificationPermission();
+    }
+    $('drawer').classList.remove('open');
+    return;
+  }
   if (!('Notification' in window)) return alert('Notifiche non supportate da questo browser.');
   Notification.requestPermission().then(p => {
     aggiornaUINotifiche();
@@ -2663,6 +2692,13 @@ function abilitaNotifiche() {
   $('drawer').classList.remove('open');
 }
 function testaNotifica() {
+  if (hasNativeNotifBridge()) {
+    const st = window.AndroidBridge.getNotificationPermissionStatus();
+    if (st !== 'granted') return abilitaNotifiche();
+    mostraNotificaSW('Cronoflex — Test notifiche', 'Le notifiche di promemoria Android sono attive (5\' timbrature, 30\' resto) ✓', 'cf-test-' + Date.now(), '#oggi', true);
+    toast('Notifica di prova inviata ✓');
+    return;
+  }
   if (!('Notification' in window)) return alert('Notifiche non supportate da questo browser.');
   if (Notification.permission !== 'granted') return abilitaNotifiche();
   mostraNotificaSW('Cronoflex — Test notifiche', 'Le notifiche di promemoria sono attive e funzionanti ✓', 'cf-test-' + Date.now(), '#oggi', true);
@@ -2695,31 +2731,32 @@ function controlli() {
   const cfg = getNotifCfg();
   const at = (m, k, tit, msg, dati) => { if (nm >= m && nm - m < 30) notifica(tit, msg, iso + k, dati || '#oggi'); };
 
-  // M5.1a — Inizio giornata (timbratura ingresso)
+  // M5.1a — Inizio giornata (timbratura ingresso: 5 min prima delle 09:00)
+  const ingLim = PARAMETRI.fasciaIngressoFine || 540;
   if (cfg.ingresso && lavorativo(iso) && f === 'prima' && !gG.some(g => g.tuttaGiornata)) {
-    if (nm >= 525 && nm < 555) notifica('Buongiorno · Ingresso', 'Ricorda di timbrare l’ingresso in sede', iso + '_ing', '#oggi');
+    if (nm >= ingLim - 5 && nm < ingLim + 25) notifica(`Ingresso tra 5 min (${T(ingLim)})`, 'Ricorda di timbrare l’ingresso in sede', iso + '_ing', '#oggi');
   } else if (f !== 'prima') {
     chiudiNotificaTag(iso + '_ing');
   }
 
-  // M5.1b — Metà giornata (inizio e fine pausa)
+  // M5.1b — Metà giornata (inizio e fine pausa: 5 min prima)
   if (cfg.pausa) {
     if (!isVen(iso) && f === 'mat') {
       const pIni = PARAMETRI.pausaInizioFinestra || 735;
-      if (nm >= pIni && nm < pIni + 30) notifica('Pausa pranzo', 'Fascia pausa aperta: ricorda di timbrare l’uscita pausa', iso + '_pstart', '#oggi');
+      if (nm >= pIni - 5 && nm < pIni + 25) notifica(`Pausa pranzo tra 5 min (${T(pIni)})`, 'Tra 5 minuti si apre la fascia pausa: ricorda di timbrare l’uscita', iso + '_pstart', '#oggi');
     }
     if (f === 'pausa') {
       const { mn, mx } = rientri(c);
-      at(mn, 'rmin', 'Rientro minimo', 'Puoi rientrare dalla pausa', '#oggi');
-      at(mx, 'rmax', 'Rientro massimo', 'Rientra ora per uscire alle 17:15', '#oggi');
+      at(mn - 5, 'rmin', `Rientro minimo tra 5 min (${T(mn)})`, 'Tra 5 minuti puoi rientrare dalla pausa (30 min)', '#oggi');
+      if (mx > mn) at(mx - 5, 'rmax', `Rientro massimo tra 5 min (${T(mx)})`, `Rientra entro le ${T(mx)} per uscire alle 17:15`, '#oggi');
     }
   }
 
-  // M5.1c — Fine giornata: uscita minima, straordinario e riepilogo To-Do live
+  // M5.1c — Fine giornata: uscita minima e straordinari (5 min prima), To-Do (30 min prima)
   if (f === 'pom') {
-    at(P(c.uscitaTeorica), 'umin', 'Uscita minima', `Puoi uscire (${c.uscitaTeorica})`, '#oggi');
+    at(P(c.uscitaTeorica) - 5, 'umin', `Uscita minima tra 5 min (${c.uscitaTeorica})`, `Tra 5 minuti completi l'orario minimo giornaliero`, '#oggi');
     const s0 = P(c.oraScatto30m);
-    for (let k = 0; k < 12; k++) at(s0 + 15 * k, 's' + k, 'Straordinario', `Uscendo ora maturi +${30 + 15 * k} min`, '#oggi');
+    for (let k = 0; k < 12; k++) at(s0 - 5 + 15 * k, 's' + k, `Straordinario +${30 + 15 * k}m tra 5 min`, `Tra 5 minuti maturi lo scatto +${30 + 15 * k} min`, '#oggi');
   }
   if (cfg.uscitaTodo && lavorativo(iso) && f !== 'prima') {
     const sogliaFine = (f === 'pom' && c.uscitaTeorica) ? Math.max(480, P(c.uscitaTeorica) - 30) : (isVen(iso) ? 870 : 1005);
