@@ -1,5 +1,5 @@
 ﻿<!DOCTYPE html>
-<html lang="it" data-ver="4.74">
+<html lang="it" data-ver="4.75">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -550,7 +550,7 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
 
 <div class="modal" id="modalGiust"><div class="sheet"><h3 id="titModalGiust">Nuovo giustificativo</h3>
   <div id="giustScopertoHint" class="alert" style="display:none;margin-bottom:10px;padding:8px 10px;font-size:0.8rem"></div>
-  <div class="f"><label>Tipo di giustificativo</label><select id="selTipoGiust" onchange="aggiornaFormGiust()"><option value="FERIE">Ferie</option><option value="EX-FESTIVITÀ">Ex-festività</option><option value="ORE RECUPERO">Ore recupero straordinari</option><option value="SMART WORKING">Smart working</option><option value="VISITA MEDICA">Visita medica</option><option value="MALATTIA">Malattia</option><option value="CONGEDO PARENTALE">Congedo parentale (30%)</option><option value="DONAZIONE SANGUE">Donazione Sangue</option><option value="PERMESSO NON RETRIBUITO">Permesso non retribuito</option><option value="ORE 4 NOVEMBRE">Ore 4 novembre (extra)</option><option value="SCIOPERO">Sciopero (intera giornata)</option><option value="PAUSA NON TIMBRATA">Pausa non timbrata</option><option value="STRAORDINARIO PAUSA">Straordinario pausa (autorizzato)</option></select><small id="limiteInfo" class="note"></small></div>
+  <div class="f"><label>Tipo di giustificativo</label><select id="selTipoGiust" onchange="aggiornaFormGiust()"><option value="FERIE">Ferie</option><option value="EX-FESTIVITÀ">Ex-festività</option><option value="ORE RECUPERO">Ore recupero straordinari</option><option value="SMART WORKING">Smart working</option><option value="VISITA MEDICA">Visita medica</option><option value="MALATTIA">Malattia</option><option value="CONGEDO PARENTALE">Congedo parentale (30%)</option><option value="DONAZIONE SANGUE">Donazione Sangue</option><option value="PERMESSO NON RETRIBUITO">Permesso non retribuito</option><option value="ORE 4 NOVEMBRE">Ore 4 novembre (monte recupero)</option><option value="SCIOPERO">Sciopero (intera giornata)</option><option value="PAUSA NON TIMBRATA">Pausa non timbrata</option><option value="STRAORDINARIO PAUSA">Straordinario pausa (autorizzato)</option></select><small id="limiteInfo" class="note"></small></div>
   <div id="visitaFields" style="display:none"><div class="two"><div class="f"><label>Dalle (inizio visita)</label><input type="time" id="visitaInizio" value="12:00"></div><div class="f"><label>Alle (fine visita)</label><input type="time" id="visitaFine" value="12:30"></div></div><label class="chk"><input type="checkbox" id="chkTragittoPrima" checked> Tragitto prima (30 min)</label><label class="chk"><input type="checkbox" id="chkTragittoDopo" checked> Tragitto dopo (30 min)</label></div>
   <div id="durataFields" style="display:none">
     <label class="chk" style="margin:6px 0 10px;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:9px;font-weight:600;color:var(--navy)">
@@ -912,6 +912,6 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
   </div>
 </div>
 
-<script src="calculator.js?v=4.74"></script><script src="payslip-parser.js?v=4.74"></script><script src="app.js?v=4.74"></script><script type="module" src="firebase-sync.js?v=4.74"></script>
+<script src="calculator.js?v=4.75"></script><script src="payslip-parser.js?v=4.75"></script><script src="app.js?v=4.75"></script><script type="module" src="firebase-sync.js?v=4.75"></script>
 </body>
 </html>
