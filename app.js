@@ -232,7 +232,7 @@ const fineFerie = y => Math.max(0, ferieAnnoMin(y) + carryUsato(y) - usatoAnno('
 const residuoFerie = iso => { const y = iso.slice(0, 4); return ferieAnnoMin(y) + (iso <= y + '-06-30' ? carryFerie(y) : carryUsato(y)) - usatoAnno('FERIE', y, iso); };
 // Ore 4 novembre e Banca ore: non scadono, si sommano (40+8) e bloccano l'anno dopo se (accantonato residuo + ferie residue) > 50h
 const lavoratoIl4Nov = y => S.t.some(t => t.data === `${y}-11-04`) || S.g.some(g => g.data === `${y}-11-04` && g.tipo === 'SMART WORKING') || !!(pzAttivo(y) && S.pz.lavNov4);
-const extra4Nov = y => lavoratoIl4Nov(y) ? 480 : 0;
+const extra4Nov = y => (PARAMETRI.dest4Novembre !== 'PAGAMENTO' && lavoratoIl4Nov(y)) ? 480 : 0;
 const extra4NovFino = (y, iso) => (!iso || iso >= `${y}-11-04` || !!(pzAttivo(y) && S.pz.lavNov4)) ? extra4Nov(y) : 0;
 const bancaRip = y => { const p = pzAttivo(y); return p ? p.bancaRip || 0 : +y <= primoAnno() ? 0 : saldoBancaFine(String(+y - 1)); };
 const saldoSoglia50Prec = y => (+y <= primoAnno() && !pzAttivo(y)) ? 0 : (bancaRip(y) + carryFerie(y));
@@ -1934,7 +1934,7 @@ function caricaRiepilogo() {
   const recRip = bancaRip(y), recLim = recRip + acc + e4, recRes = Math.max(0, recLim - usate), tettoTotMin = PARAMETRI.tettoBancaOre + e4, tot50 = recRes + Math.max(0, fr);
   const bar = (l, u, maxH, note) => `<div class="f"><div class="row" style="border:0;padding:0"><span>${l}</span><b>${F(u)} / ${F(maxH * 60)}</b></div><div class="bar"><i style="width:${maxH ? Math.min(100, u / (maxH * 60) * 100) : 0}%${u > maxH * 60 ? ';background:var(--danger)' : ''}"></i></div>${note ? `<small class="note">${note}</small>` : ''}</div>`;
   $('rieAnno').innerHTML = `<div class="h">Saldi ${y}</div>` + bar('Ferie usate (anno + riporto)', usatoAnno('FERIE', y), (ferieAnnoMin(y) + cf) / 60, `Riporto dall'anno scorso ${F(cf)} (da usare entro il 30/06) · residuo a fine anno ${F(Math.max(0, fr))}`)
-    + bar('Monte ore + 4 novembre (non scadono)', acc + e4, tettoTotMin / 60, bancaAbilitata(y) ? `Straordinari ${F(acc)} / ${F(PARAMETRI.tettoBancaOre)}${e4 ? ' + 4 nov 8h 00m' : ''} · ancora accantonabili ${F(accantonabile(y))} di straordinario` : `Accantonamento non attivo: a fine anno scorso recupero + ferie residue = ${F(saldoSoglia50Prec(y))} (> 50h)`)
+    + bar('Monte ore + 4 novembre (non scadono)', acc + e4, tettoTotMin / 60, bancaAbilitata(y) ? `Straordinari ${F(acc)} / ${F(PARAMETRI.tettoBancaOre)}${e4 ? ' + 4 nov 8h 00m' : (PARAMETRI.dest4Novembre === 'PAGAMENTO' && lavoratoIl4Nov(y) ? ' · 4 nov in pagamento' : '')} · ancora accantonabili ${F(accantonabile(y))} di straordinario` : `Accantonamento non attivo: a fine anno scorso recupero + ferie residue = ${F(saldoSoglia50Prec(y))} (> 50h)`)
     + bar('Ore recupero (usate / disponibili)', usate, recLim / 60, `Riporto ${F(recRip)} + straordinario ${F(acc)}${e4 ? ' + 4 nov ' + F(e4) : ''} · residuo ${F(recRes)} (non scade)${usate > recLim ? ' · ⚠ superato di ' + F(usate - recLim) : ''} · Soglia 50h fine anno (recupero + ferie): ${F(tot50)} / 50h 00m${tot50 > 3000 ? ' ⚠ oltre 50h' : ' ✓'}`)
     + bar('Ex-festività (si azzerano a fine anno)', usatoAnno('EX-FESTIVITÀ', y), 30)
     + bar('Visite mediche (si azzerano)', usatoAnno('VISITA MEDICA', y), 30) + R('Malattia annua usata', F(usatoAnno('MALATTIA', y))) + R('Congedo parentale annuo (30%)', F(usatoAnno('CONGEDO PARENTALE', y))) + R('Smart working annuo', F(usatoAnno('SMART WORKING', y))) + R('Sciopero annuo', F(usatoAnno('SCIOPERO', y)))
@@ -5494,6 +5494,7 @@ function caricaParametriOrario() {
   if ($('paramScattoSucc')) $('paramScattoSucc').value = PARAMETRI.scattoSuccessivoStraordinario;
   if ($('paramSantoPatrono')) $('paramSantoPatrono').value = fmtGiornoMeseIT(PARAMETRI.santoPatrono);
   if ($('paramFestiviExtra')) $('paramFestiviExtra').value = String(PARAMETRI.festiviExtra || '').split(',').map(fmtGiornoMeseIT).filter(Boolean).join(', ');
+  if ($('paramDest4Nov')) $('paramDest4Nov').value = PARAMETRI.dest4Novembre || 'ACCANTONATA';
 }
 
 function salvaParametriOrario() {
@@ -5513,6 +5514,8 @@ function salvaParametriOrario() {
   const feConv = feRaw.map(parseGiornoMeseRicorrente);
   if (feConv.some(x => !x)) return alert('Altri festivi non validi: usa il formato GG/MM separando le date con la virgola (es. 07/12, 15/09).');
 
+  const d4n = ($('paramDest4Nov') && $('paramDest4Nov').value === 'PAGAMENTO') ? 'PAGAMENTO' : 'ACCANTONATA';
+
   if (fi === null || ff === null || olg === null || ov === null || isNaN(pmin) || pfine === null || umin === null || tb === null || isNaN(smin) || isNaN(ssucc)) {
     return alert('Tutti i campi devono contenere valori validi.');
   }
@@ -5530,7 +5533,8 @@ function salvaParametriOrario() {
       scattoMinimoStraordinario: smin,
       scattoSuccessivoStraordinario: ssucc,
       santoPatrono: sp,
-      festiviExtra: feConv.join(',')
+      festiviExtra: feConv.join(','),
+      dest4Novembre: d4n
     };
     applicaParametri();
   });
