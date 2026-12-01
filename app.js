@@ -605,7 +605,8 @@ function destCard(iso, c) {
   box.style.display = 'block';
   if (ov) {
     const ban = rpDay ? rpDay.ban : ov.ban, pag = rpDay ? rpDay.pag : ov.pag;
-    box.innerHTML = `<div class="alert" style="margin-bottom:8px;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ Quota certificata INAZ: <b>${F(ban)}</b> in monte ore${pag ? ` + <b>${F(pag)}</b> in pagamento (+30%)` : ''}${s !== (ov.ban + ov.pag) ? ` <small style="color:var(--muted)">(da timbrature: ${F(s)})</small>` : ''}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" style="padding:6px 10px;font-size:.78rem;width:auto" onclick="impostaQuotaInaz('${iso}')">Modifica quota INAZ</button><button class="btn sec" style="padding:6px 10px;font-size:.78rem;width:auto" onclick="ripristinaQuotaInaz('${iso}')">Ripristina automatico</button></div>`;
+    const isSplitOnly = s === (ov.ban + ov.pag);
+    box.innerHTML = `<div class="alert" style="margin-bottom:8px;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ ${isSplitOnly ? 'Ripartizione straordinaria' : 'Quota certificata INAZ'}: <b>${F(ban)}</b> in monte ore${pag ? ` + <b>${F(pag)}</b> in pagamento (+30%)` : ''}${!isSplitOnly ? ` <small style="color:var(--muted)">(da timbrature: ${F(s)})</small>` : ''}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" style="padding:6px 10px;font-size:.78rem;width:auto" onclick="impostaQuotaInaz('${iso}')">Modifica ripartizione</button><button class="btn sec" style="padding:6px 10px;font-size:.78rem;width:auto" onclick="ripristinaQuotaInaz('${iso}')">Ripristina automatico</button></div>`;
     return;
   }
   const pieno = pienoBanca(iso), d = pieno ? 'PAGAMENTO' : getDest(iso);
@@ -1717,7 +1718,7 @@ function renderGiornoStorico(d) {
     + `<button class="ib" onclick="currentDate=D('${d}');pagina('oggi')" aria-label="Apri giornata">${IC.pen}</button></span></div>`
     + dmHTML
     + `${al.length ? `<div class="chips">${al.map(a => `<button class="chip" onclick="fix('${d}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div>` : ''}`
-    + `${(S.strInaz && S.strInaz[d]) ? (() => { const rpDay = ripartoAnno(d.slice(0, 4))[d] || S.strInaz[d]; return `<div class="alert" style="margin-top:8px;margin-bottom:0;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ Certificato INAZ: <b>${F(rpDay.ban)}</b> monte ore${rpDay.pag ? ` + <b>${F(rpDay.pag)}</b> pagam. (+30%)` : ''}</div>`; })() : (nd && !S.ver[d.slice(0, 7)] ? (pienoBanca(d) ? `<div class="alert" style="margin-top:8px;margin-bottom:0">⚠ Monte ore raggiunto (${F(PARAMETRI.tettoBancaOre)}): straordinario automaticamente in Pagamento</div>` : `<div class="${g ? '' : 'warn'}" style="margin-top:8px">${g ? '' : '⚠ Scegli: '}${segHTML(d, g, false)}</div>`) : '')}`;
+    + `${(S.strInaz && S.strInaz[d]) ? (() => { const rpDay = ripartoAnno(d.slice(0, 4))[d] || S.strInaz[d]; return `<div class="alert" style="margin-top:8px;margin-bottom:0;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ Ripartizione: <b>${F(rpDay.ban)}</b> monte ore${rpDay.pag ? ` + <b>${F(rpDay.pag)}</b> pagam. (+30%)` : ''}</div>`; })() : (nd && !S.ver[d.slice(0, 7)] ? (pienoBanca(d) ? `<div class="alert" style="margin-top:8px;margin-bottom:0">⚠ Monte ore raggiunto (${F(PARAMETRI.tettoBancaOre)}): straordinario automaticamente in Pagamento</div>` : `<div class="${g ? '' : 'warn'}" style="margin-top:8px">${g ? '' : '⚠ Scegli: '}${segHTML(d, g, false)}</div>`) : '')}`;
   return el;
 }
 
