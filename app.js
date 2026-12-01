@@ -1,13 +1,14 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.74';
+const APP_VERSION = '4.75';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
-const VUOTO = () => ({ t: [], g: [], d: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
+const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
 const TIPI_DURATA = ['FERIE', 'EX-FESTIVITÀ', 'ORE RECUPERO', 'MALATTIA', 'SMART WORKING', 'ORE 4 NOVEMBRE', 'CONGEDO PARENTALE', 'DONAZIONE SANGUE', 'PERMESSO NON RETRIBUITO'];
 const LIMITI = { 'EX-FESTIVITÀ': 30 * 60, 'VISITA MEDICA': 30 * 60 }, FERIE_ANNO = 168 * 60, SW_SETT = 480;
+const ferieAnnoMin = y => +y === 2026 ? (167 * 60 + 30) : (168 * 60);
 const PZ_KEY = { 'FERIE': 'ferie', 'EX-FESTIVITÀ': 'ex', 'VISITA MEDICA': 'visite', 'MALATTIA': 'malattia', 'ORE 4 NOVEMBRE': 'nov4', 'ORE RECUPERO': 'rec' };
 const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
-const isRecupero = t => t === 'ORE RECUPERO' || t === 'ORE RECUPERO STRAORDINARI';
+const isRecupero = t => t === 'ORE RECUPERO' || t === 'ORE RECUPERO STRAORDINARI' || t === 'ORE 4 NOVEMBRE';
 const svg = p => `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 const IC = { pen: svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>'), bin: svg('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>') };
 const iso0 = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -215,30 +216,44 @@ const primoAnno = () => Math.min(+todayISO().slice(0, 4), ...giorniConDati().map
 // ---------- Contatori annuali con riporti ----------
 function usatoAnno(tipo, y, fino) {
   const p = pzAttivo(y), ok = g => tipo === 'ORE RECUPERO' ? isRecupero(g.tipo) : g.tipo === tipo;
+  const pzAdd = p ? (tipo === 'ORE RECUPERO' ? (p.rec || 0) + (p.nov4 || 0) : (p[PZ_KEY[tipo]] || 0)) : 0;
   return S.g.filter(g => g.data.startsWith(y) && (!p || g.data > p.data) && (!fino || g.data <= fino) && ok(g)).reduce((a, g) => {
     if (tipo === 'FERIE') {
       const dayCalc = calcDay(g.data);
       if (dayCalc && dayCalc.ferieEffettiveMin !== undefined) return a + dayCalc.ferieEffettiveMin;
     }
     return a + uso(g);
-  }, 0) + (p ? p[PZ_KEY[tipo]] || 0 : 0);
+  }, 0) + pzAdd;
 }
 // Ferie: l'avanzo passa all'anno dopo ma va usato entro il 30 giugno
 const carryFerie = y => { const p = pzAttivo(y); return p ? p.ferieRip || 0 : +y <= primoAnno() ? 0 : fineFerie(String(+y - 1)); };
 const carryUsato = y => Math.min(carryFerie(y), usatoAnno('FERIE', y, y + '-06-30'));
-const fineFerie = y => Math.max(0, FERIE_ANNO + carryUsato(y) - usatoAnno('FERIE', y));
-const residuoFerie = iso => { const y = iso.slice(0, 4); return FERIE_ANNO + (iso <= y + '-06-30' ? carryFerie(y) : carryUsato(y)) - usatoAnno('FERIE', y, iso); };
-// Banca ore: non scade, ma si può accantonare solo se l'anno prima non restano >50h di ferie
-const bancaAbilitata = y => carryFerie(y) <= 50 * 60;
+const fineFerie = y => Math.max(0, ferieAnnoMin(y) + carryUsato(y) - usatoAnno('FERIE', y));
+const residuoFerie = iso => { const y = iso.slice(0, 4); return ferieAnnoMin(y) + (iso <= y + '-06-30' ? carryFerie(y) : carryUsato(y)) - usatoAnno('FERIE', y, iso); };
+// Ore 4 novembre e Banca ore: non scadono, si sommano (40+8) e bloccano l'anno dopo se (accantonato residuo + ferie residue) > 50h
+const lavoratoIl4Nov = y => S.t.some(t => t.data === `${y}-11-04`) || S.g.some(g => g.data === `${y}-11-04` && g.tipo === 'SMART WORKING') || !!(pzAttivo(y) && S.pz.lavNov4);
+const extra4Nov = y => lavoratoIl4Nov(y) ? 480 : 0;
+const extra4NovFino = (y, iso) => (!iso || iso >= `${y}-11-04` || !!(pzAttivo(y) && S.pz.lavNov4)) ? extra4Nov(y) : 0;
 const bancaRip = y => { const p = pzAttivo(y); return p ? p.bancaRip || 0 : +y <= primoAnno() ? 0 : saldoBancaFine(String(+y - 1)); };
-const saldoBancaFine = y => bancaRip(y) + accantonatoAnno(y) - usatoAnno('ORE RECUPERO', y);
+const saldoSoglia50Prec = y => (+y <= primoAnno() && !pzAttivo(y)) ? 0 : (bancaRip(y) + carryFerie(y));
+const bancaAbilitata = y => saldoSoglia50Prec(y) <= 50 * 60;
+const saldoBancaFine = y => Math.max(0, bancaRip(y) + accantonatoAnno(y) + extra4Nov(y) - usatoAnno('ORE RECUPERO', y));
 function ripartoAnno(y) {
   const key = String(y);
   if (_calcCache.rev === _stateRev && _calcCache.riparto[key]) return _calcCache.riparto[key];
   const p = pzAttivo(y); let resto = bancaAbilitata(y) ? PARAMETRI.tettoBancaOre - (p ? p.banca || 0 : 0) : 0; const out = {};
-  giorniConDati().filter(d => d.startsWith(y) && (!p || d > p.data)).forEach(d => {
+  const allDays = new Set([...giorniConDati(), ...Object.keys(S.strInaz || {})]);
+  [...allDays].filter(d => d && d.startsWith(y) && (!p || d > p.data)).sort().forEach(d => {
+    const ov = S.strInaz && S.strInaz[d];
+    if (ov && typeof ov === 'object') {
+      const banReq = Math.max(0, +ov.ban || 0), pagReq = Math.max(0, +ov.pag || 0);
+      const ban = bancaAbilitata(y) ? Math.min(banReq, Math.max(0, resto)) : 0;
+      resto -= ban;
+      out[d] = { ban, pag: pagReq + (banReq - ban), nd: 0, ov: true };
+      return;
+    }
     const s = calcDay(d).straordinarioNettoMin, g = getDest(d) || (resto <= 0 ? 'PAGAMENTO' : null), ban = g === 'BANCA' ? Math.min(s, Math.max(0, resto)) : 0; resto -= ban;
-    out[d] = { ban, pag: g === 'PAGAMENTO' ? s : g === 'BANCA' ? s - ban : 0, nd: g ? 0 : s };
+    out[d] = { ban, pag: g === 'PAGAMENTO' ? s : g === 'BANCA' ? s - ban : 0, nd: g ? 0 : s, ov: false };
   });
   _calcCache.riparto[key] = out;
   return out;
@@ -249,14 +264,11 @@ const accantonabile = y => bancaAbilitata(y) ? Math.max(0, PARAMETRI.tettoBancaO
 const pienoBanca = iso => !bancaAbilitata(iso.slice(0, 4)) || PARAMETRI.tettoBancaOre - accantonatoPrima(iso) <= 0;
 const lunediDi = iso => { const d = D(iso); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return iso0(d); };
 const usoSettimana = iso => S.g.filter(g => g.tipo === 'SMART WORKING' && lunediDi(g.data) === lunediDi(iso)).reduce((a, g) => a + uso(g), 0);
-const lavoratoIl4Nov = y => S.t.some(t => t.data === `${y}-11-04`) || S.g.some(g => g.data === `${y}-11-04` && g.tipo === 'SMART WORKING') || !!(pzAttivo(y) && S.pz.lavNov4);
-const extra4Nov = y => lavoratoIl4Nov(y) ? 480 : 0;
 function residuo(tipo, iso) {
   const y = iso.slice(0, 4);
   if (tipo === 'FERIE') return residuoFerie(iso);
   if (tipo === 'SMART WORKING') return SW_SETT - usoSettimana(iso);
-  if (tipo === 'ORE 4 NOVEMBRE') return extra4Nov(y) - usatoAnno(tipo, y);
-  if (tipo === 'ORE RECUPERO') return bancaRip(y) + sommaBan(y, d => d <= iso) - usatoAnno(tipo, y);
+  if (tipo === 'ORE 4 NOVEMBRE' || isRecupero(tipo)) return bancaRip(y) + sommaBan(y, d => d <= iso) + extra4NovFino(y, iso) - usatoAnno('ORE RECUPERO', y, iso);
   return LIMITI[tipo] === undefined ? null : LIMITI[tipo] - usatoAnno(tipo, y);
 }
 const ticketGiorno = d => !!calcDay(d).ticket;
@@ -318,7 +330,7 @@ function infoOreAttivitaGiorno(iso) {
     targetMin = ordinarieEffettive + r.straordinarioNettoMin;
   }
 
-  const inCorso = !chiusa && tG.some(t => t.tipo === 'E');
+  const inCorso = !chiusa && !assenteTuttoGiorno && r.oreDovute > assenzaMin && (tG.some(t => t.tipo === 'E') || smartMin > 0);
   const previsteInCorsoMin = inCorso ? Math.max(0, r.oreDovute - assenzaMin) : targetMin;
 
   return {
@@ -404,7 +416,7 @@ function alertGiorno(iso) {
       out.push({ t: a, f: /Pausa non timbrata/i.test(a) ? 'g:PAUSA' : 'd' });
     }
   });
-  if (r.straordinarioNettoMin > 0 && !getDest(iso) && !pienoBanca(iso)) out.push({ t: 'Straordinario: destinazione non scelta', f: 'd' });
+  if (r.straordinarioNettoMin > 0 && !getDest(iso) && !pienoBanca(iso) && !(S.strInaz && S.strInaz[iso])) out.push({ t: 'Straordinario: destinazione non scelta', f: 'd' });
   const mi = mancataInfo(iso); if (mi && mi.oltre) out.push({ t: `Mancata timbratura oltre il limite mensile (n° ${mi.n}: +${mi.n - 1})` });
 
   // 1. Check Attività svolte: basato esclusivamente sulle ore effettivamente lavorate (0 se assente tutto il giorno)
@@ -467,6 +479,12 @@ function aggiornaSchermataOggi() {
     if (gG.length && c.oreDovute > 0 && c.oreGiustificateMin >= c.oreDovute) {
       const tipiTxt = [...new Set(gG.map(g => g.tipo))].join(', ');
       h = `<div class="tag">Giornata coperta da giustificativo</div><div class="grid2">${big(c.smartWorkingMin >= c.oreDovute ? 'Smart Working' : 'Assenza giustificata', F(c.oreGiustificateMin), tipiTxt)}${big('Ore in sede', '0h 00m', 'intera giornata')}</div>`;
+    } else if (c.smartWorkingMin > 0 && c.oreDovute > 0 && c.oreGiustificateMin < c.oreDovute) {
+      const oreSedePrevMin = Math.max(0, c.oreDovute - c.oreGiustificateMin);
+      const oreTotPrevMin = oreSedePrevMin + c.smartWorkingMin;
+      const gSw = gG.find(g => g.tipo === 'SMART WORKING');
+      const swSlot = (gSw && gSw.oraInizio && gSw.oraFine) ? `${gSw.oraInizio}–${gSw.oraFine}` : F(c.smartWorkingMin);
+      h = `<div class="tag">${c.isSwMattina ? 'Mattina in Smart · Pomeriggio in sede' : 'Mattina in sede · Pomeriggio in Smart'}</div><div class="grid2">${big('Lavoro previsto', F(oreTotPrevMin), `${F(oreSedePrevMin)} sede + ${F(c.smartWorkingMin)} Smart`)}${big('Smart Working', swSlot, `${F(c.smartWorkingMin)} registrate`)}</div>`;
     } else {
       h = `<div class="hl">${!lavorativo(iso) && !gG.length ? (td.fest && td.rip ? 'Festivo che cade di riposo' : td.fest ? 'Giornata festiva' : 'Giornata di riposo') : "In attesa della timbratura d'entrata"}</div>`;
     }
@@ -529,6 +547,9 @@ function aggiornaSchermataOggi() {
     recapRows.push(['Uscita conteggiata', (c.uscitaConteggiata && c.uscitaConteggiata !== c.ultimaUscita) ? `${c.uscitaConteggiata} (timbrata ${c.ultimaUscita})` : c.ultimaUscita]);
   }
   recapRows.push(['Ore effettivamente lavorate', F(c.oreLavorateMin)], ['Ore giustificate', F(c.oreGiustificateMin)], ['Totale coperto giornata', F(c.oreTotaliSvolteMin)], ['Pausa', c.pausaEffettivaMin + ' min'], ['Straordinario', F(c.straordinarioNettoMin)], ['Ticket', ticketGiorno(iso) ? 'sì' : 'no']);
+  if (!chiusa && c.smartWorkingMin > 0 && c.oreTotaliSvolteMin < c.oreDovute) {
+    recapRows.push(['Lavoro previsto giornata', `${F(Math.max(0, c.oreDovute - Math.max(0, c.oreGiustificateMin - c.smartWorkingMin)))} (${F(Math.max(0, c.oreDovute - c.oreGiustificateMin))} sede + ${F(c.smartWorkingMin)} Smart)`]);
+  }
   $('recap').innerHTML = recapRows.map(x => `<div class="row"><span>${x[0]}</span><b>${x[1]}</b></div>`).join('');
 }
 const segHTML = (iso, d, pieno) => `<div class="seg"><button class="${d === 'BANCA' ? 'on' : ''}" ${pieno ? 'disabled' : ''} onclick="setDest('BANCA','${iso}')">Monte ore</button><button class="${d === 'PAGAMENTO' ? 'on' : ''}" ${pieno ? 'disabled' : ''} onclick="setDest('PAGAMENTO','${iso}')">Pagamento</button></div>`;
@@ -552,13 +573,46 @@ function setDest(v, iso) {
   }
   mut(() => S.d[iso] = v);
 }
+function impostaQuotaInaz(iso) {
+  iso = iso || iso0(currentDate);
+  if (bloccato(iso)) return;
+  const rp = ripartoAnno(iso.slice(0, 4))[iso] || { ban: 0, pag: 0 };
+  const banIn = prompt(`Quota certificata INAZ in MONTE ORE per ${iso.split('-').reverse().join('/')} (h:mm, es. 0:30):`, T(rp.ban || 0));
+  if (banIn === null) return;
+  const ban = banIn.trim() === '0' ? 0 : P(banIn.trim());
+  if (ban === null || ban < 0) return alert('Formato non valido. Usa h:mm (es. 0:30 o 0:00).');
+  const pagIn = prompt(`Quota certificata INAZ in PAGAMENTO (+30%) per ${iso.split('-').reverse().join('/')} (h:mm, es. 0:45):`, T(rp.pag || 0));
+  if (pagIn === null) return;
+  const pag = pagIn.trim() === '0' ? 0 : P(pagIn.trim());
+  if (pag === null || pag < 0) return alert('Formato non valido. Usa h:mm (es. 0:45 o 0:00).');
+  mut(() => {
+    S.strInaz = S.strInaz || {};
+    S.strInaz[iso] = { ban, pag };
+    if (ban > 0 && !S.d[iso]) S.d[iso] = 'BANCA';
+  });
+  toast('Quota certificata INAZ salvata ✓');
+}
+function ripristinaQuotaInaz(iso) {
+  iso = iso || iso0(currentDate);
+  if (bloccato(iso)) return;
+  mut(() => { if (S.strInaz) delete S.strInaz[iso]; });
+  toast('Calcolo automatico straordinario ripristinato ✓');
+}
 function destCard(iso, c) {
-  const box = $('destCard'), s = c.straordinarioNettoMin; if (s <= 0) { box.style.display = 'none'; return; }
-  const pieno = pienoBanca(iso), d = pieno ? 'PAGAMENTO' : getDest(iso), y = iso.slice(0, 4); box.style.display = 'block';
+  const box = $('destCard'), s = c.straordinarioNettoMin, y = iso.slice(0, 4);
+  const ov = S.strInaz && S.strInaz[iso], rpDay = ripartoAnno(y)[iso];
+  if (!ov && s <= 0) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  if (ov) {
+    const ban = rpDay ? rpDay.ban : ov.ban, pag = rpDay ? rpDay.pag : ov.pag;
+    box.innerHTML = `<div class="alert" style="margin-bottom:8px;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ Quota certificata INAZ: <b>${F(ban)}</b> in monte ore${pag ? ` + <b>${F(pag)}</b> in pagamento (+30%)` : ''}${s !== (ov.ban + ov.pag) ? ` <small style="color:var(--muted)">(da timbrature: ${F(s)})</small>` : ''}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" style="padding:6px 10px;font-size:.78rem;width:auto" onclick="impostaQuotaInaz('${iso}')">Modifica quota INAZ</button><button class="btn sec" style="padding:6px 10px;font-size:.78rem;width:auto" onclick="ripristinaQuotaInaz('${iso}')">Ripristina automatico</button></div>`;
+    return;
+  }
+  const pieno = pienoBanca(iso), d = pieno ? 'PAGAMENTO' : getDest(iso);
   const msgPieno = !bancaAbilitata(y)
-    ? 'Accantonamento non attivo (ferie residue oltre 50h a fine anno scorso): straordinario automaticamente in Pagamento.'
+    ? 'Accantonamento non attivo (totale residuo ore accantonate + ferie oltre 50h a fine anno scorso): straordinario automaticamente in Pagamento.'
     : `Monte ore annuo di ${F(PARAMETRI.tettoBancaOre)} raggiunto: non è più possibile accantonare, lo straordinario va automaticamente in Pagamento.`;
-  box.innerHTML = `${pieno ? `<div class="alert" style="margin-bottom:8px"><b>⚠ Limite monte ore superato</b><br>${msgPieno}</div>` : (d ? '' : '<div class="warn">⚠ Non hai ancora scelto dove va lo straordinario</div>')}<div class="h">Straordinario di ${F(s)}: ${pieno ? 'destinazione automatica' : 'dove va?'}</div>${segHTML(iso, d, pieno)}<small class="note">${pieno ? 'Scelta bloccata: destinazione automatica in Pagamento' : `Ancora accantonabili ${F(accantonabile(y))}`}</small>`;
+  box.innerHTML = `${pieno ? `<div class="alert" style="margin-bottom:8px"><b>⚠ Limite monte ore superato</b><br>${msgPieno}</div>` : (d ? '' : '<div class="warn">⚠ Non hai ancora scelto dove va lo straordinario</div>')}<div class="h">Straordinario di ${F(s)}: ${pieno ? 'destinazione automatica' : 'dove va?'}</div>${segHTML(iso, d, pieno)}<small class="note">${pieno ? 'Scelta bloccata: destinazione automatica in Pagamento' : `Ancora accantonabili ${F(accantonabile(y))}`} · <a href="#" style="color:var(--blue)" onclick="impostaQuotaInaz('${iso}');return false">Rettifica quota INAZ</a></small>`;
 }
 function renderReg(tG, gG, iso) {
   const ts = S.t.filter(t => t.data === iso).sort((a, b) => P(a.ora) - P(b.ora)), ib = (fn, ic, cls, l) => `<button class="ib ${cls}" onclick="${fn}" aria-label="${l}">${ic}</button>`, mi = mancataInfo(iso);
@@ -1632,7 +1686,13 @@ function renderGiornoStorico(d) {
       const tipiAss = [...new Set(gG.map(x => x.tipo))].join(', ');
       dmHTML = `<div class="dm"><span style="color:#5b21b6;font-weight:700">Assenza intera giornata: ${F(attInfo.assenzaMin)} (${tipiAss})</span><span>Lavorate: 0h 00m</span></div>`;
     } else if (!tG.length && attInfo.smartMin > 0) {
-      dmHTML = `<div class="dm"><span style="color:#0b5cad;font-weight:700">Smart Working: ${F(attInfo.smartMin)}</span>${targetOre > 0 ? `<span>Attività: ${totOreAtt.toFixed(2)}h/${targetOre.toFixed(2)}h</span>` : ''}</div>`;
+      if (attInfo.inCorso && attInfo.smartMin < r.oreDovute) {
+        const sedePrev = Math.max(0, r.oreDovute - attInfo.assenzaMin - attInfo.smartMin);
+        const totPrev = attInfo.smartMin + sedePrev;
+        dmHTML = `<div class="dm"><span style="color:#0b5cad;font-weight:700">Smart Working: ${F(attInfo.smartMin)}</span><span>+ ${F(sedePrev)} previste in sede (tot. ${F(totPrev)})</span><span>Attività: ${totOreAtt.toFixed(2)}h/${attInfo.previsteInCorsoOre.toFixed(2)}h previste</span></div>`;
+      } else {
+        dmHTML = `<div class="dm"><span style="color:#0b5cad;font-weight:700">Smart Working: ${F(attInfo.smartMin)}</span>${targetOre > 0 ? `<span>Attività: ${totOreAtt.toFixed(2)}h/${targetOre.toFixed(2)}h</span>` : ''}</div>`;
+      }
     } else if (r.oreGiustificateMin > 0) {
       const tipiG = [...new Set(gG.filter(x => x.tipo !== 'PAUSA NON TIMBRATA' && x.tipo !== 'STRAORDINARIO PAUSA').map(x => x.tipo))].join(', ');
       dmHTML = `<div class="dm"><span>E ${r.entrataNorm}</span><span>U ${uscTxt}</span><span>Lavorate <b>${F(r.oreLavorateMin)}</b></span><span style="color:#5b21b6;font-weight:700">+ Giustif. ${F(r.oreGiustificateMin)}${tipiG ? ` (${tipiG})` : ''}</span><span>Tot. ${F(r.oreTotaliSvolteMin)}</span>${pr !== null ? `<span>Pausa ${pr} min</span>` : ''}${nd ? `<span class="am">Str. +${r.straordinarioNettoMin}m</span>` : ''}${targetOre > 0 ? `<span>Attività: ${totOreAtt.toFixed(2)}h/${targetOre.toFixed(2)}h</span>` : ''}</div>`;
@@ -1657,7 +1717,7 @@ function renderGiornoStorico(d) {
     + `<button class="ib" onclick="currentDate=D('${d}');pagina('oggi')" aria-label="Apri giornata">${IC.pen}</button></span></div>`
     + dmHTML
     + `${al.length ? `<div class="chips">${al.map(a => `<button class="chip" onclick="fix('${d}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div>` : ''}`
-    + `${nd && !S.ver[d.slice(0, 7)] ? (pienoBanca(d) ? `<div class="alert" style="margin-top:8px;margin-bottom:0">⚠ Monte ore raggiunto (${F(PARAMETRI.tettoBancaOre)}): straordinario automaticamente in Pagamento</div>` : `<div class="${g ? '' : 'warn'}" style="margin-top:8px">${g ? '' : '⚠ Scegli: '}${segHTML(d, g, false)}</div>`) : ''}`;
+    + `${(S.strInaz && S.strInaz[d]) ? (() => { const rpDay = ripartoAnno(d.slice(0, 4))[d] || S.strInaz[d]; return `<div class="alert" style="margin-top:8px;margin-bottom:0;background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--ink)">✓ Certificato INAZ: <b>${F(rpDay.ban)}</b> monte ore${rpDay.pag ? ` + <b>${F(rpDay.pag)}</b> pagam. (+30%)` : ''}</div>`; })() : (nd && !S.ver[d.slice(0, 7)] ? (pienoBanca(d) ? `<div class="alert" style="margin-top:8px;margin-bottom:0">⚠ Monte ore raggiunto (${F(PARAMETRI.tettoBancaOre)}): straordinario automaticamente in Pagamento</div>` : `<div class="${g ? '' : 'warn'}" style="margin-top:8px">${g ? '' : '⚠ Scegli: '}${segHTML(d, g, false)}</div>`) : '')}`;
   return el;
 }
 
@@ -1841,7 +1901,7 @@ function datiMese(ym) {
 const R = (a, b, w) => `<div class="row"><span>${a}</span><b${w ? ' style="color:var(--danger)"' : ''}>${b}</b></div>`;
 function righeMese(m) {
   const ob = Math.max(0, m.mancate.length - 1);
-  return R('Ore ordinarie (INAZ ORD)', F(m.ord)) + R('Ore lavorate in sede (effettive)', F(m.lav)) + R('Smart working', F(m.sw)) + R('Ore giustificate', F(m.giu - m.sw - m.sc)) + (m.festInf ? R('Festività infrasettimanali (incluse in GIUS INAZ)', F(m.festInf)) : '') + R('Sciopero (non retribuito)', F(m.sc)) + R('Straordinario in monte ore', F(m.ban)) + R('Straordinario in pagamento', F(m.pag)) + (m.nd ? R('Straordinario da assegnare', F(m.nd), 1) : '') + R('Ticket maturati', m.tk)
+  return R('Ore ordinarie (INAZ ORD)', F(m.ord)) + R('Ore lavorate in sede (effettive)', F(m.lav)) + R('Smart working', F(m.sw)) + R('Ore giustificate', F(m.giu - m.sw - m.sc)) + (m.festInf ? R('Festività infrasettimanali (incluse in GIUS INAZ)', F(m.festInf)) : '') + R('Sciopero (non retribuito)', F(m.sc)) + R('Straordinario in monte ore', F(m.ban)) + R('Straordinario in pagamento (+30%)', F(m.pag)) + (m.nd ? R('Straordinario da assegnare', F(m.nd), 1) : '') + R('Ticket maturati', m.tk)
     + R('Mancate timbrature', `${m.mancate.length}${ob ? ` (${ob} oltre il limite)` : ''}`, ob)
     + R('Giorni reperibilità 1° squadra', `${m.repGg1} gg`)
     + R('Giorni rincalzo 2° squadra', `${m.repGg2} gg`)
@@ -1852,12 +1912,12 @@ function caricaRiepilogo() {
   const ym = ymStr(rie.y, rie.m), y = String(rie.y), m = datiMese(ym), ver = !!S.ver[ym], rga = repGiorniAnno(y); $('rieNav').innerHTML = navHTML();
   $('rieMese').innerHTML = `<div class="h">${cap(nomeMese(ym))}${ver ? ' · verificato ✓' : ''}</div>` + righeMese(m) + `<div class="foot"><button class="btn" onclick="apriReport('${ym}')">Report del mese</button><button class="btn ${ver ? '' : 'main'}" onclick="toggleVer('${ym}')">${ver ? 'Sblocca mese' : 'Segna come verificato'}</button></div>`;
   const acc = accantonatoAnno(y), usate = usatoAnno('ORE RECUPERO', y), e4 = extra4Nov(y), cf = carryFerie(y), fr = residuoFerie(y + '-12-31');
-  const recRip = bancaRip(y), recLim = recRip + acc, recRes = Math.max(0, recLim - usate);
+  const recRip = bancaRip(y), recLim = recRip + acc + e4, recRes = Math.max(0, recLim - usate), tettoTotMin = PARAMETRI.tettoBancaOre + e4, tot50 = recRes + Math.max(0, fr);
   const bar = (l, u, maxH, note) => `<div class="f"><div class="row" style="border:0;padding:0"><span>${l}</span><b>${F(u)} / ${F(maxH * 60)}</b></div><div class="bar"><i style="width:${maxH ? Math.min(100, u / (maxH * 60) * 100) : 0}%${u > maxH * 60 ? ';background:var(--danger)' : ''}"></i></div>${note ? `<small class="note">${note}</small>` : ''}</div>`;
-  $('rieAnno').innerHTML = `<div class="h">Saldi ${y}</div>` + bar('Ferie usate (anno + riporto)', usatoAnno('FERIE', y), (FERIE_ANNO + cf) / 60, `Riporto dall'anno scorso ${F(cf)} (da usare entro il 30/06) · residuo a fine anno ${F(Math.max(0, fr))}`)
-    + bar('Monte ore accantonato nell\'anno', acc, 40, bancaAbilitata(y) ? `Puoi ancora accantonare ${F(accantonabile(y))}` : 'Accantonamento non attivo: a fine anno scorso restavano più di 50h di ferie')
-    + bar('Ore recupero (usate / disponibili)', usate, recLim / 60, `Riporto ${F(recRip)} + accantonato ${F(acc)} · residuo ${F(recRes)} (non scade)${usate > recLim ? ' · ⚠ superato di ' + F(usate - recLim) : ''}`)
-    + bar('Ex-festività (si azzerano a fine anno)', usatoAnno('EX-FESTIVITÀ', y), 30) + (e4 ? bar('Ore 4 novembre (si azzerano)', usatoAnno('ORE 4 NOVEMBRE', y), 8) : R('Ore 4 novembre (extra)', 'non maturate'))
+  $('rieAnno').innerHTML = `<div class="h">Saldi ${y}</div>` + bar('Ferie usate (anno + riporto)', usatoAnno('FERIE', y), (ferieAnnoMin(y) + cf) / 60, `Riporto dall'anno scorso ${F(cf)} (da usare entro il 30/06) · residuo a fine anno ${F(Math.max(0, fr))}`)
+    + bar('Monte ore + 4 novembre (non scadono)', acc + e4, tettoTotMin / 60, bancaAbilitata(y) ? `Straordinari ${F(acc)} / ${F(PARAMETRI.tettoBancaOre)}${e4 ? ' + 4 nov 8h 00m' : ''} · ancora accantonabili ${F(accantonabile(y))} di straordinario` : `Accantonamento non attivo: a fine anno scorso recupero + ferie residue = ${F(saldoSoglia50Prec(y))} (> 50h)`)
+    + bar('Ore recupero (usate / disponibili)', usate, recLim / 60, `Riporto ${F(recRip)} + straordinario ${F(acc)}${e4 ? ' + 4 nov ' + F(e4) : ''} · residuo ${F(recRes)} (non scade)${usate > recLim ? ' · ⚠ superato di ' + F(usate - recLim) : ''} · Soglia 50h fine anno (recupero + ferie): ${F(tot50)} / 50h 00m${tot50 > 3000 ? ' ⚠ oltre 50h' : ' ✓'}`)
+    + bar('Ex-festività (si azzerano a fine anno)', usatoAnno('EX-FESTIVITÀ', y), 30)
     + bar('Visite mediche (si azzerano)', usatoAnno('VISITA MEDICA', y), 30) + R('Malattia annua usata', F(usatoAnno('MALATTIA', y))) + R('Congedo parentale annuo (30%)', F(usatoAnno('CONGEDO PARENTALE', y))) + R('Smart working annuo', F(usatoAnno('SMART WORKING', y))) + R('Sciopero annuo', F(usatoAnno('SCIOPERO', y)))
     + R('Giorni reperibilità 1° squadra (anno)', `${rga.gg1} gg`)
     + R('Giorni rincalzo 2° squadra (anno)', `${rga.gg2} gg`);
@@ -1875,7 +1935,7 @@ function reportDovuto() { const n = new Date(); if (n.getDate() < reportTrigger(
 
 // ---------- Busta paga (confronto automatico PDF INAZ + manuale) ----------
 const BF = [
-  ['bStr', 'Straordinario pagato', 'pag'],
+  ['bStr', 'Straordinario pagato (+30%)', 'pag'],
   ['bBan', 'Straordinario in monte ore', 'ban'],
   ['bTk', 'Ticket', 'tk'],
   ['bRepGg1', 'Giorni reperibilità 1° squadra', 'repGg1'],
@@ -2000,7 +2060,7 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
   // 1. Righe confronto totali del mese presenze (M-1)
   const righe = [
     { l: 'Straordinario in monte ore (O30)', app: m.ban, bus: v.banMin || 0, tipo: 'min', always: true },
-    { l: 'Straordinario pagato (681/S30I)', app: m.pag, bus: v.pagMin || 0, tipo: 'min', always: true },
+    { l: 'Straordinario pagato +30% (681/S30I)', app: m.pag, bus: v.pagMin || 0, tipo: 'min', always: true },
     { l: 'Ore recupero godute (213)', app: m.gt['ORE RECUPERO'] || 0, bus: v.recGodMin || 0, tipo: 'min', always: true },
     { l: `Ticket${v.tkVal ? ` (${v.tkVal}€)` : ''}`, app: m.tk, bus: v.tk || 0, tipo: 'num', always: true },
     { l: 'Smart Working (625)', app: m.sw, bus: v.swMin || 0, tipo: 'min', always: true },
@@ -2097,7 +2157,7 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
   const accApp = accantonatoAnno(y);
   const recApp = usatoAnno('ORE RECUPERO', y);
   const pz = pzAttivo(y);
-  const ferieAppTot = Math.round((FERIE_ANNO + carryFerie(y) - usatoAnno('FERIE', y)) / 60 * 100) / 100;
+  const ferieAppTot = Math.round((ferieAnnoMin(y) + carryFerie(y) - usatoAnno('FERIE', y)) / 60 * 100) / 100;
 
   let alertList = [];
   if (v.mancateAddeb > 0) alertList.push(`Trattenuta per ${v.mancateAddeb} mancate timbrature (voce 210).`);
@@ -2148,7 +2208,7 @@ function renderBustaDashboard(bustaYm, presYm, m, b) {
       <div class="h">Saldi annui dal piede busta (${y})</div>
       ${ct.ferie ? `<div class="row"><span>Ferie busta (Res. + Da Mat.)</span><b>${((ct.ferie.residue || 0) + (ct.ferie.daMat || 0)).toFixed(2).replace('.', ',')} h <small style="color:var(--muted)">(App fine anno: ${ferieAppTot} h)</small></b></div>` : ''}
       ${ct.exFest ? `<div class="row"><span>Ex-festività residue busta</span><b>${(ct.exFest.residue || 0).toFixed(2).replace('.', ',')} h <small style="color:var(--muted)">(TOTAnno ${ct.exFest.totAnno || 0}h)</small></b></div>` : ''}
-      <div class="row"><span>Banca ore da voci PDF (${mesiBusteAnno} mesi)</span><b>+${F(busteO30Anno)} − ${F(buste213Anno)} = ${F(busteO30Anno - buste213Anno)} <small style="color:var(--muted)">(App ${y}: +${F(accApp)} − ${F(recApp)}${pz?.bancaRip ? ` + rip. ${F(pz.bancaRip)}` : ''})</small></b></div>
+      <div class="row"><span>Banca ore da voci PDF (${mesiBusteAnno} mesi)</span><b>+${F(busteO30Anno)} − ${F(buste213Anno)} = ${F(busteO30Anno - buste213Anno)} <small style="color:var(--muted)">(App ${y}: +${F(accApp)}${extra4Nov(y) ? ' + 4nov ' + F(extra4Nov(y)) : ''} − ${F(recApp)}${pz?.bancaRip ? ` + rip. ${F(pz.bancaRip)}` : ''})</small></b></div>
     </div>
 
     ${(pdf.vociExtra && pdf.vociExtra.length) ? `<div class="card" style="background:#fff9ee">
