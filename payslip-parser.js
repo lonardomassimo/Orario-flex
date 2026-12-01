@@ -234,26 +234,24 @@
     };
 
     // Helper per estrarre token da 4 cifre (es. "080008000600") o causali alfabetiche ("FER FER")
+    // Usa un peso ridotto (0.55) per gli spazi per stimare correttamente la X nei blocchi con weekend vuoti
     function extractTokensFromItem(it, isAlpha) {
       const raw = it.str;
       const out = [];
-      if (isAlpha) {
-        const re = /[A-Z0-9]{2,5}/g;
-        let m;
-        const len = Math.max(1, raw.length);
-        while ((m = re.exec(raw)) !== null) {
-          if (/^(Ore|Causale|Assenze|GIORNI)$/i.test(m[0])) continue;
-          const centerFrac = (m.index + m[0].length / 2) / len;
-          out.push({ tok: m[0], cx: it.x + (it.w || len * 5) * centerFrac });
-        }
-      } else {
-        const re = /\d{4}/g;
-        let m;
-        const len = Math.max(1, raw.length);
-        while ((m = re.exec(raw)) !== null) {
-          const centerFrac = (m.index + 2) / len;
-          out.push({ tok: m[0], cx: it.x + (it.w || len * 5) * centerFrac });
-        }
+      const charWeight = ch => (ch === ' ' ? 0.55 : 1);
+      const cumWeights = [0];
+      for (let i = 0; i < raw.length; i++) {
+        cumWeights.push(cumWeights[i] + charWeight(raw[i]));
+      }
+      const totalW = Math.max(1, cumWeights[raw.length]);
+      const re = isAlpha ? /[A-Z0-9]{2,5}/g : /\d{4}/g;
+      let m;
+      while ((m = re.exec(raw)) !== null) {
+        if (isAlpha && /^(Ore|Causale|Assenze|GIORNI)$/i.test(m[0])) continue;
+        const wStart = cumWeights[m.index];
+        const wEnd = cumWeights[m.index + m[0].length];
+        const centerFrac = ((wStart + wEnd) / 2) / totalW;
+        out.push({ tok: m[0], cx: it.x + (it.w || raw.length * 5) * centerFrac });
       }
       return out;
     }
