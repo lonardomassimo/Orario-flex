@@ -1,5 +1,5 @@
 ﻿<!DOCTYPE html>
-<html lang="it" data-ver="4.77">
+<html lang="it" data-ver="4.78">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -502,7 +502,7 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div>
           <b>🔔 Notifiche di promemoria</b> <span id="notifStatusBadge" class="bd" style="margin-left:4px;font-size:.7rem"></span>
-          <div style="font-size:0.8rem;color:var(--muted)">Ingresso, pausa, riepilogo To-Do di fine giornata, impegni (-30') e reperibilità.</div>
+          <div style="font-size:0.8rem;color:var(--muted)">Timbrature (-5 min), impegni e To-Do (-30 min), reperibilità (giorno prec.).</div>
         </div>
         <div style="display:flex;gap:6px">
           <button class="btn sec" style="padding:7px 12px" onclick="abilitaNotifiche()">Attiva</button>
@@ -510,13 +510,13 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
         </div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:0.78rem">
-        <label class="chk" style="margin:0"><input type="checkbox" id="nCfgIngresso" onchange="salvaNotifCfg()"> Timbratura ingresso</label>
-        <label class="chk" style="margin:0"><input type="checkbox" id="nCfgPausa" onchange="salvaNotifCfg()"> Inizio/fine pausa</label>
-        <label class="chk" style="margin:0"><input type="checkbox" id="nCfgUscitaTodo" onchange="salvaNotifCfg()"> Fine giornata &amp; To-Do</label>
+        <label class="chk" style="margin:0"><input type="checkbox" id="nCfgIngresso" onchange="salvaNotifCfg()"> Timbratura ingresso (-5')</label>
+        <label class="chk" style="margin:0"><input type="checkbox" id="nCfgPausa" onchange="salvaNotifCfg()"> Inizio/fine pausa (-5')</label>
+        <label class="chk" style="margin:0"><input type="checkbox" id="nCfgUscitaTodo" onchange="salvaNotifCfg()"> Uscita (-5') &amp; To-Do (-30')</label>
         <label class="chk" style="margin:0"><input type="checkbox" id="nCfgImpegni" onchange="salvaNotifCfg()"> Impegni (-30 min)</label>
         <label class="chk" style="margin:0"><input type="checkbox" id="nCfgReperibilita" onchange="salvaNotifCfg()"> Reperibilità (giorno prec.)</label>
       </div>
-      <div style="font-size:0.72rem;color:var(--muted);margin-top:6px">Su PWA le notifiche sono attive con app aperta/in background; per avvisi a schermo spento è previsto il modulo Android (L6).</div>
+      <div style="font-size:0.72rem;color:var(--muted);margin-top:6px">Su APK Android i promemoria funzionano nativamente anche ad app chiusa; su browser Web/PWA sono attivi con app aperta o in background.</div>
     </div>
 
     <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px;border:1px solid var(--line)">
@@ -912,6 +912,6 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
   </div>
 </div>
 
-<script src="calculator.js?v=4.77"></script><script src="payslip-parser.js?v=4.77"></script><script src="app.js?v=4.77"></script><script type="module" src="firebase-sync.js?v=4.77"></script>
+<script src="calculator.js?v=4.78"></script><script src="payslip-parser.js?v=4.78"></script><script src="app.js?v=4.78"></script><script type="module" src="firebase-sync.js?v=4.78"></script>
 </body>
 </html>
