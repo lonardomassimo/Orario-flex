@@ -16,7 +16,8 @@ const DEFAULT_PARAMETRI = {
   tettoBancaOre: 40 * 60,            // 2400 min
   maggiorazioneStraordinarioDiurnoPct: 30, // unica fascia di maggiorazione +30% rispetto all'ordinario
   santoPatrono: '06-24',             // S. Giovanni (Busto Arsizio), personalizzabile ('' = nessuno)
-  festiviExtra: ''                   // altri festivi ricorrenti 'MM-DD' separati da virgola
+  festiviExtra: '',                  // altri festivi ricorrenti 'MM-DD' separati da virgola
+  dest4Novembre: 'ACCANTONATA'       // 'ACCANTONATA' (+8h nel monte ore recupero) oppure 'PAGAMENTO'
 };
 let PARAMETRI = Object.assign({}, DEFAULT_PARAMETRI);
 
