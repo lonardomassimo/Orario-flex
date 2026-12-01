@@ -285,7 +285,8 @@
 
       const isAlpha = kind === 'ASS_CAU';
       for (const it of r.items) {
-        if (it.x + (it.w || 0) < minDayX) continue;
+        if (it.x < minDayX) continue;
+        if (/COPYRIGHT|RIPRODUZIONE|VIETATA|LSLU|MILANO|INAZ/i.test(it.str)) continue;
         const toks = extractTokensFromItem(it, isAlpha);
         for (const { tok, cx } of toks) {
           if (cx < minDayX) continue;
@@ -307,8 +308,9 @@
       }
     }
 
+    const CAUSALI_NOTE = new Set(['FER', 'BHG', 'PRE', 'DON', 'MAL', 'AFL', 'PNR', 'EXF', 'ROL']);
     for (const entry of Object.values(assByPair)) {
-      if (entry.causale || entry.min > 0) {
+      if (entry.min > 0 || (entry.causale && CAUSALI_NOTE.has(entry.causale))) {
         ensureDay(entry.day).ass.push({ causale: entry.causale || 'ASS', min: entry.min });
       }
     }
@@ -382,7 +384,8 @@
 
     // 2. Ore Lav., GG. Lav., Totale Elementi (dalla prima pagina)
     let oreLavMin = 0, ggLav = 0, totaleElementi = 0;
-    const mOreGg = allText.match(/\b(\d{1,3},\d{2})\s+(\d{1,2},\d{2})\s+26,00\b/);
+    const mOreGg = allText.match(/\b(\d{1,3},\d{2})\s+(\d{1,2},\d{2})\s+26,00\b/)
+      || allText.match(/Lav\.\s*(\d{1,3},\d{2})[\s\S]{0,40}?Lav\.\s*(\d{1,2},\d{2})/i);
     if (mOreGg) {
       oreLavMin = oreCentToMin(itNum(mOreGg[1]));
       ggLav = Math.round(itNum(mOreGg[2]) || 0);
@@ -500,6 +503,17 @@
       presenzeYm = `${yCal}-${String(mCal).padStart(2, '0')}`;
     }
 
+    // Fallback garantito per oreLavMin e ggLav dal calendario LUL
+    if (calRes.hasCalendario) {
+      const calDays = Object.values(calRes.calendario);
+      if (oreLavMin === 0) {
+        oreLavMin = calDays.reduce((s, d) => s + (d.ordMin || 0), 0);
+      }
+      if (ggLav === 0) {
+        ggLav = calDays.filter(d => (d.ordMin || 0) > 0).length;
+      }
+    }
+
     return {
       bustaYm,
       presenzeYm,
@@ -559,12 +573,14 @@
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);
       const tc = await page.getTextContent();
-      pagesItems.push(tc.items.map(it => ({
-        str: it.str,
-        x: it.transform[4],
-        y: it.transform[5],
-        w: it.width || 0
-      })));
+      pagesItems.push(tc.items
+        .filter(it => Math.abs(it.transform[1]) < 0.1 && Math.abs(it.transform[2]) < 0.1)
+        .map(it => ({
+          str: it.str,
+          x: it.transform[4],
+          y: it.transform[5],
+          w: it.width || 0
+        })));
     }
     return parseInazPages(pagesItems, file.name);
   }
