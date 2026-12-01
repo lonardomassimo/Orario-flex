@@ -59,7 +59,7 @@
 <body>
   <header>
     <div>
-      <h1>⏱️ Cronoflex — Guida Dinamica Regole & Funzionamento <span class="badge">v4.6 Inaz</span></h1>
+      <h1>⏱️ Cronoflex — Guida Dinamica Regole & Funzionamento <span class="badge">v4.75 Inaz</span></h1>
       <p style="color:var(--muted);font-size:0.8rem">Regole dell'orario flessibile aziendale AGESP allineate al portale Inaz.</p>
     </div>
     <div style="display:flex;gap:8px;">
@@ -147,7 +147,7 @@
           <tr>
             <td><strong>Ferie</strong></td>
             <td><code>FER</code></td>
-            <td>168:00 ore/anno (+ riporto)</td>
+            <td>167:30 nel 2026 · 168:00 dal 2027 (+ riporto)</td>
             <td>Primo scatto min 30m, poi 15m. Riporto valido fino al 30 giugno.</td>
           </tr>
           <tr>
@@ -157,10 +157,16 @@
             <td>Fruibili a ore (scatti 15 min). Si azzerano al 31/12.</td>
           </tr>
           <tr>
-            <td><strong>Recupero Straordinari</strong></td>
+            <td><strong>Recupero Straordinari &amp; 4 Novembre</strong></td>
             <td><code>RST / STM</code></td>
-            <td>Banca ore (max 40h/anno)</td>
-            <td>Accantonabile se ferie residue anno prima &le; 50h. Non scade.</td>
+            <td>Banca ore (max 40h/anno + 8h 4 nov = 48h)</td>
+            <td>Le 8h del 4 novembre non scadono e si sommano alle ore accantonate. Se a fine anno (ore accantonate residue + ferie residue) &gt; 50h, l'anno successivo non è possibile accantonare straordinario.</td>
+          </tr>
+          <tr>
+            <td><strong>Straordinario Diurno Feriale</strong></td>
+            <td><code>STR / 681</code></td>
+            <td>Maggiorazione unica +30%</td>
+            <td>Soglia minima 30 min e scatti successivi di 15 min, con unica fascia di maggiorazione del +30% rispetto all'ordinario.</td>
           </tr>
           <tr>
             <td><strong>Donazione Sangue</strong></td>
