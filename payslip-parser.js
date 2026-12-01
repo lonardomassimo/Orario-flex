@@ -452,7 +452,7 @@
       switch (v.cod) {
         case 'O30': voci.banMin += oreCentToMin(q); break;
         case '681': voci.pag681Min += oreCentToMin(q); break;
-        case 'S30I':
+        case 'S30I': // Straordinario diurno feriale: unica fascia di maggiorazione +30%
         case 'S13I': voci.pagS30Min += oreCentToMin(q); break;
         case '213': voci.recGodMin += oreCentToMin(q); break;
         case '412':
