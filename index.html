@@ -1,5 +1,5 @@
 ﻿<!DOCTYPE html>
-<html lang="it" data-ver="4.72">
+<html lang="it" data-ver="4.73">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -267,7 +267,34 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
   </div>
 
   <div class="card" id="rieMese"></div><div class="card" id="rieAnno"></div><div class="card"><div class="h">Punto zero</div><small class="note" id="pzInfo" style="margin:0 0 8px"></small><button class="btn" style="width:100%" onclick="apriPZ()">Imposta a zero i contatori</button></div></section>
-<section class="pg" id="p-busta"><div id="bNav"></div><div class="card"><div class="h">Confronto con la busta paga</div><p class="note" style="margin:0 0 10px">Inserisci i valori letti in busta: l'app li confronta con i suoi. La lettura automatica del PDF richiede un cedolino di esempio.</p><div id="bForm"></div><button class="btn main" style="width:100%" onclick="salvaBusta()">Confronta</button><div id="bEsito" style="margin-top:10px"></div><button class="btn" style="width:100%;margin-top:10px" id="bVer" onclick="toggleVerBusta()"></button></div></section>
+<section class="pg" id="p-busta">
+  <div id="bNav"></div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div>
+        <div class="h" style="margin-bottom:2px">Verifica busta paga (INAZ)</div>
+        <small class="note" style="margin:0">Carica uno o più PDF: l'app legge i dati in locale senza salvare dati sensibili e li aggancia al mese presenze (M-1).</small>
+      </div>
+      <label class="btn main" style="cursor:pointer;white-space:nowrap">
+        📄 Carica PDF Busta
+        <input type="file" id="fileBustaPdf" accept=".pdf,application/pdf" multiple style="display:none" onchange="caricaBustaPdf(event)">
+      </label>
+    </div>
+    <div id="bPdfStatus" style="margin-top:8px"></div>
+  </div>
+  <div id="bDashboard"></div>
+  <details class="card" id="bManualWrap">
+    <summary>✏️ Inserimento / modifica manuale valori</summary>
+    <div style="margin-top:10px">
+      <div id="bForm"></div>
+      <button class="btn main" style="width:100%" onclick="salvaBusta()">Confronta</button>
+      <div id="bEsito" style="margin-top:10px"></div>
+    </div>
+  </details>
+  <div class="card">
+    <button class="btn" style="width:100%" id="bVer" onclick="toggleVerBusta()"></button>
+  </div>
+</section>
 <section class="pg" id="p-rep">
   <div id="rpNav"></div>
   <div class="card">
@@ -885,6 +912,6 @@ input[type=text],input[type=time],input[type=date],select,textarea{width:100%;pa
   </div>
 </div>
 
-<script src="calculator.js?v=4.72"></script><script src="app.js?v=4.72"></script><script type="module" src="firebase-sync.js?v=4.72"></script>
+<script src="calculator.js?v=4.73"></script><script src="payslip-parser.js?v=4.73"></script><script src="app.js?v=4.73"></script><script type="module" src="firebase-sync.js?v=4.73"></script>
 </body>
 </html>
