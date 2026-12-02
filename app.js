@@ -1,5 +1,5 @@
 /** Cronoflex — orario flessibile AGESP SPA · by arch. Lonardo Massimo */
-const APP_VERSION = '4.83';
+const APP_VERSION = '4.84';
 const $ = id => document.getElementById(id), F = formatMinutesToHoursMins, T = formatMinutesToTime, P = parseTimeToMinutes;
 const VUOTO = () => ({ t: [], g: [], d: {}, strInaz: {}, ritOk: {}, pz: null, ver: {}, rep: [], att: {}, ev: [], todo: [], busta: {}, chiusure: [], prm: null, gcal: null, favAtt: [], customCatDir: null, exportedAttDays: {}, notif: null });
 let S = VUOTO(), undoStack = [], editIdx = null, currentDate = new Date(), rie = { y: new Date().getFullYear(), m: new Date().getMonth() + 1 };
@@ -403,6 +403,18 @@ function repMin(ym) {
   const l = S.t.filter(t => t.rep && t.data.startsWith(ym)).sort((a, b) => (a.data + a.ora).localeCompare(b.data + b.ora)); let tot = 0, e = null;
   l.forEach(t => { if (t.tipo === 'E') e = t; else if (t.tipo === 'U' && e && e.data === t.data) { tot += Math.max(0, P(t.ora) - P(e.ora)); e = null; } }); return tot;
 }
+function strCompRitardoMin(dMin) {
+  if (!dMin || dMin <= 0) return 0;
+  const fatt = (14 / 12) / (1 + (PARAMETRI.maggiorazioneStraordinarioDiurnoPct || 30) / 100);
+  const step = PARAMETRI.scattoSuccessivoStraordinario || 15;
+  return Math.max(PARAMETRI.scattoMinimoStraordinario || 30, Math.ceil((dMin * fatt) / step) * step);
+}
+function strCompMancataMin(nAddeb) {
+  if (!nAddeb || nAddeb <= 0) return 0;
+  const raw = (nAddeb * 30) / (1 + (PARAMETRI.maggiorazioneStraordinarioDiurnoPct || 30) / 100);
+  const step = PARAMETRI.scattoSuccessivoStraordinario || 15;
+  return Math.max(PARAMETRI.scattoMinimoStraordinario || 30, Math.ceil(raw / step) * step);
+}
 function alertGiorno(iso) {
   const out = [], tG = tDay(iso), gG = gDay(iso), r = calcDay(iso), td = tipoGiorno(iso);
   const ch = (S.chiusure || []).find(c => c.data === iso);
@@ -417,11 +429,13 @@ function alertGiorno(iso) {
   if (Array.isArray(r.scopertiOrari) && r.scopertiOrari.length > 0) {
     const ritConfermato = !!(S.ritOk && S.ritOk[iso]) || !!S.ver[iso.slice(0, 7)];
     r.scopertiOrari.forEach(sc => {
+      const isRit = sc.tipoScoperto === 'ritardo_ingresso' || sc.tipoScoperto === 'ritardo_pausa';
+      const compTxt = isRit ? ` · compensa con ${F(strCompRitardoMin(sc.durataMin || 0))} str. pagato` : '';
       if (ritConfermato) {
-        out.push({ t: `${sc.label} (senza giustificativo)`, info: true });
+        out.push({ t: `${sc.label} (senza giustificativo)${compTxt}`, info: true });
       } else {
         out.push({
-          t: `${sc.label} — inserisci giustificativo`,
+          t: `${sc.label} — inserisci giustificativo${compTxt}`,
           f: `g:${sc.inizio}-${sc.fine}`
         });
       }
@@ -437,7 +451,7 @@ function alertGiorno(iso) {
     }
   });
   if (r.straordinarioNettoMin > 0 && !getDest(iso) && !pienoBanca(iso) && !(S.strInaz && S.strInaz[iso])) out.push({ t: 'Straordinario: destinazione non scelta', f: 'd' });
-  const mi = mancataInfo(iso); if (mi && mi.oltre) out.push({ t: `Mancata timbratura oltre il limite mensile (n° ${mi.n}: +${mi.n - 1})`, info: true });
+  const mi = mancataInfo(iso); if (mi && mi.oltre) out.push({ t: `Mancata timbratura oltre il limite mensile (n° ${mi.n}: ${mi.n - 1} addeb. · compensa con ${F(strCompMancataMin(mi.n - 1))} str. pagato)`, info: true });
 
   // 1. Check Attività svolte: basato esclusivamente sulle ore effettivamente lavorate (0 se assente tutto il giorno)
   const attInfo = infoOreAttivitaGiorno(iso);
@@ -559,6 +573,15 @@ function aggiornaSchermataOggi() {
   $('hero').innerHTML = h; destCard(iso, c);
   const bn = []; const rp = S.rep.find(r => repReminderDay(r.da) === iso); if (rp) bn.push(`${repCatLabel(repCat(rp))} dal ${rp.da.split('-').reverse().join('/')}: ricordati prima di staccare`);
   const chiusa = giornataChiusa(iso, tG), al = chiusa ? alertGiorno(iso) : [];
+  if (!chiusa && tG.length) {
+    if (c.ritardoIngressoMin > 0) {
+      bn.push(`Ritardo ingresso di ${F(c.ritardoIngressoMin)}: per compensare la trattenuta in busta servono <b>${F(strCompRitardoMin(c.ritardoIngressoMin))}</b> di straordinario pagato`);
+    }
+    const miLive = mancataInfo(iso);
+    if (miLive && miLive.oltre) {
+      bn.push(`Mancata timbratura n° ${miLive.n} del mese: per compensare la trattenuta servono <b>${F(strCompMancataMin(miLive.n - 1))}</b> di straordinario pagato`);
+    }
+  }
   const alBlocc = al.filter(a => !a.info), alInfo = al.filter(a => a.info);
   const okBanner = (chiusa && (tG.length || gG.length) && !alBlocc.length) ? `<div class="alert" style="background:rgba(46,157,106,0.1);border-color:var(--green);color:var(--green)"><b>✓ Giornata chiusa e completa</b> — Timbrature, attività svolte e cose da fare sono in regola.</div>` : '';
   const bloccHTML = alBlocc.length ? `<div class="alert"><b>Da sistemare (Giornata chiusa)</b><div class="chips" style="margin-top:6px">${alBlocc.map(a => a.okBtn ? `<button class="chip" style="border-color:var(--green);color:var(--green);background:#eef9f3" onclick="fix('${iso}','${a.f}')">${a.t}</button>` : `<button class="chip" onclick="fix('${iso}','${a.f || 'd'}')">${a.t}</button>`).join('')}</div></div>` : okBanner;
